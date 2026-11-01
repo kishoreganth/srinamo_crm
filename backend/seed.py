@@ -176,16 +176,45 @@ async def _schema_version(engine) -> str | None:
         return await conn.scalar(text("SELECT version_num FROM alembic_version LIMIT 1"))
 
 
-async def _upgrade_head() -> None:
+async def _stamp_head_if_new(engine) -> None:
+    """Stamp Alembic at head only when this database has never been migrated."""
+    if await _schema_version(engine):
+        return
+
     backend_dir = os.path.dirname(os.path.abspath(__file__))
     proc = await asyncio.create_subprocess_exec(
-        sys.executable, "-m", "alembic", "upgrade", "head",
+        sys.executable, "-m", "alembic", "stamp", "head",
         cwd=backend_dir,
     )
     code = await proc.wait()
     if code != 0:
-        raise RuntimeError(f"alembic upgrade head exited {code}")
-    print("  Alembic upgraded to head")
+        raise RuntimeError(f"alembic stamp head exited {code}")
+    print("  Alembic stamped at head")
+
+
+async def _ensure_booking_overlap(engine) -> None:
+    """Database-level overlap guard. Migrations are not run on a fresh volume."""
+    async with engine.begin() as conn:
+        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS btree_gist"))
+        await conn.execute(text(
+            "CREATE OR REPLACE FUNCTION booking_tstzrange(start_ts timestamptz, end_ts timestamptz) "
+            "RETURNS tstzrange LANGUAGE sql IMMUTABLE "
+            "AS $$ SELECT tstzrange(start_ts, end_ts, '[)'); $$"
+        ))
+        exists = await conn.scalar(text(
+            "SELECT 1 FROM pg_constraint WHERE conname = 'booking_no_overlap'"
+        ))
+        if exists:
+            return
+        await conn.execute(text(
+            'ALTER TABLE "Booking" ADD CONSTRAINT booking_no_overlap '
+            "EXCLUDE USING gist ("
+            '"roomId" WITH =, '
+            'booking_tstzrange("checkIn", "checkOut") WITH &&'
+            ") "
+            "WHERE (status IN ('CONFIRMED', 'CHECKED_IN') AND \"deletedAt\" IS NULL)"
+        ))
+    print("  Booking overlap exclusion ready")
 
 
 async def main():
@@ -194,15 +223,12 @@ async def main():
     engine = create_async_engine(db_url)
     session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
-    version = await _schema_version(engine)
-    if version:
-        async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
-    else:
-        await engine.dispose()
-        await _upgrade_head()
-        engine = create_async_engine(db_url)
-        session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    fresh = await _schema_version(engine) is None
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    if fresh:
+        await _ensure_booking_overlap(engine)
+    await _stamp_head_if_new(engine)
 
     async with session_factory() as db:
         admin_hash = hash_password("admin123")
