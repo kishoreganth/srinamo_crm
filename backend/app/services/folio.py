@@ -23,9 +23,9 @@ def money(value) -> Decimal:
 
 
 def line_total(amount, quantity) -> Decimal:
-    qty = int(quantity or 1)
-    if qty < 1:
-        qty = 1
+    # None is a legacy row with no quantity: one unit. 0 is a real zero, for
+    # example a package where every guest is under 5. Negative is never valid.
+    qty = 1 if quantity is None else max(int(quantity), 0)
     return money(money(amount) * qty)
 
 
@@ -45,6 +45,33 @@ def gst_for_items(items, is_gst: bool):
         return subtotal, money(0), money(0)
     tax = money(subtotal * gst_half() / Decimal("100"))
     return subtotal, tax, tax
+
+
+async def sync_booking_total(db, booking_id: str) -> Decimal:
+    """Set Booking.totalAmount to the folio total. Call after any folio write.
+
+    The folio is the one source of truth for charges; Booking.totalAmount is a
+    cached copy that the screens read.
+    """
+    from sqlalchemy import select
+    from app.models import Booking, FolioItem
+
+    await db.flush()
+    rows = (await db.execute(select(FolioItem).where(FolioItem.bookingId == booking_id))).scalars().all()
+    total = folio_total([r for r in rows if (r.category or "").upper() != "CANCELLED"])
+    booking = await db.get(Booking, booking_id)
+    if booking is not None:
+        booking.totalAmount = total
+    return total
+
+
+async def balance_due(db, booking_id: str) -> Decimal:
+    from sqlalchemy import select
+    from app.models import FolioItem, Payment
+
+    items = (await db.execute(select(FolioItem).where(FolioItem.bookingId == booking_id))).scalars().all()
+    payments = (await db.execute(select(Payment).where(Payment.bookingId == booking_id))).scalars().all()
+    return money(folio_total(items) - net_paid(payments))
 
 
 def payment_status(payment) -> str:

@@ -71,13 +71,22 @@ async def test_two_guest_package_total_and_invoice_numbers(client):
     summary = await client.get(f"/api/billing/summary/{booking_id}", headers=headers)
     price = float(package["pricePerPerson"])
     assert summary.json()["totalCharges"] == pytest.approx(price * 2)
-    first = await client.post(f"/api/billing/invoices/{booking_id}", headers=headers, json={"isGstInvoice": True})
-    second = await client.post(f"/api/billing/invoices/{booking_id}", headers=headers, json={"isGstInvoice": True})
+    from app.config import get_settings
+    settings = get_settings()
+    saved_rate = settings.GST_TOTAL_PERCENT
+    try:
+        settings.GST_TOTAL_PERCENT = 0
+        refused = await client.post(f"/api/billing/invoices/{booking_id}", headers=headers, json={"isGstInvoice": True})
+        assert refused.status_code == 400 and "GST rate is not set" in refused.text, refused.text
+        settings.GST_TOTAL_PERCENT = 18
+        first = await client.post(f"/api/billing/invoices/{booking_id}", headers=headers, json={"isGstInvoice": True})
+        second = await client.post(f"/api/billing/invoices/{booking_id}", headers=headers, json={"isGstInvoice": True})
+    finally:
+        settings.GST_TOTAL_PERCENT = saved_rate
     assert first.status_code in (200, 201), first.text
     assert second.status_code in (200, 201), second.text
     assert first.json()["invoiceNumber"] != second.json()["invoiceNumber"]
-    from app.config import get_settings
-    half_rate = float(get_settings().GST_TOTAL_PERCENT or 0) / 100 / 2
+    half_rate = 18 / 100 / 2
     assert first.json()["cgst"] == pytest.approx(price * 2 * half_rate)
     assert first.json()["sgst"] == pytest.approx(price * 2 * half_rate)
     pay = await client.post("/api/billing/payments", headers=headers, json={

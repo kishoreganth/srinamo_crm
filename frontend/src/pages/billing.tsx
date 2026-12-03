@@ -26,6 +26,7 @@ import {
 import type { FolioCategory, PaymentMethod, InvoiceType } from '@/types';
 import { AsyncButton } from '@/components/motion/async-button';
 import { CountUp } from '@/components/motion/count-up';
+import { errorMessage } from '@/lib/errors';
 
 interface Props {
   bookingId?: string;
@@ -70,8 +71,8 @@ export default function BillingPage({ bookingId }: Props) {
                 const hit = res.data.data.find((row) => row.bookingCode.toLowerCase() === code.trim().toLowerCase());
                 if (!hit) toast.error('No booking with that code in the latest 100');
                 else navigate(`/billing/${hit.id}`);
-              } catch {
-                toast.error('Could not search bookings');
+              } catch (err) {
+                toast.error(errorMessage(err, 'Could not search bookings'));
               } finally {
                 setLooking(false);
               }
@@ -142,7 +143,7 @@ export default function BillingPage({ bookingId }: Props) {
           setChargeDesc('');
           setChargeAmount('');
         },
-        onError: () => toast.error('Failed to add charge'),
+        onError: (err) => toast.error(errorMessage(err, 'Failed to add charge')),
       }
     );
   };
@@ -158,7 +159,7 @@ export default function BillingPage({ bookingId }: Props) {
           setPaymentAmount('');
           setPaymentRef('');
         },
-        onError: () => toast.error('Failed to record payment'),
+        onError: (err) => toast.error(errorMessage(err, 'Failed to record payment')),
       }
     );
   };
@@ -173,7 +174,7 @@ export default function BillingPage({ bookingId }: Props) {
           setShowRefund(false);
           setPaymentAmount('');
         },
-        onError: () => toast.error('Refund was not recorded'),
+        onError: (err) => toast.error(errorMessage(err, 'Refund was not recorded')),
       }
     );
   };
@@ -184,15 +185,15 @@ export default function BillingPage({ bookingId }: Props) {
       {
         onSuccess: (invoice) => {
           toast.success(`${type} invoice generated`);
-          if (invoice?.pdfUrl) openPrivateFile(invoice.pdfUrl).catch(() => toast.error('Invoice PDF could not be opened'));
+          if (invoice?.pdfUrl) openPrivateFile(invoice.pdfUrl).catch((err) => toast.error(errorMessage(err, 'Invoice PDF could not be opened')));
         },
-        onError: () => toast.error('Failed to generate invoice'),
+        onError: (err) => toast.error(errorMessage(err, 'Failed to generate invoice')),
       }
     );
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 p-4 sm:p-6">
       <div className="flex items-center justify-between">
         <Button variant="ghost" onClick={() => navigate(`/bookings/${bookingId}`)} className="gap-2">
           <ArrowLeft className="h-4 w-4" />

@@ -31,7 +31,7 @@ export function ConfirmDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent withDescription>
         <DialogHeader>
           <DialogTitle className="text-danger">{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>

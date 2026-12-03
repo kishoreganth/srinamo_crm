@@ -118,3 +118,41 @@ async def blocked_room_ids(
         rooms_q = await db.execute(select(Room.id))
         return {row[0] for row in rooms_q.all()}
     return ids
+
+
+# The "Extra bedding" add-on (seed.py) adds one bed per unit picked. Its name is
+# unique in the Amenity table, so the name identifies it.
+EXTRA_BEDDING_NAME = "Extra bedding"
+
+
+def beds_in_rooms(rooms) -> int:
+    return sum(int(getattr(r.roomType, "maxOccupancy", 0) or 0) for r in rooms if r is not None)
+
+
+def check_capacity(people: int, beds: int, extra_beds: int) -> None:
+    capacity = beds + extra_beds
+    if people > capacity:
+        extra = f" + {extra_beds} extra beds" if extra_beds else ""
+        raise HTTPException(
+            400,
+            f"{people} people do not fit: the rooms sleep {beds}{extra}. Add rooms or extra bedding.",
+        )
+
+
+async def booking_capacity(db: AsyncSession, booking: Booking) -> tuple[int, int]:
+    """Beds of every room on the booking, and extra beds bought as an add-on."""
+    from app.models import Amenity, BookingAmenity
+
+    room_ids = {booking.roomId}
+    extra_rows = await db.execute(select(BookingRoom.roomId).where(BookingRoom.bookingId == booking.id))
+    room_ids.update(row[0] for row in extra_rows.all())
+    rooms = (
+        await db.execute(select(Room).options(selectinload(Room.roomType)).where(Room.id.in_(room_ids)))
+    ).scalars().all()
+    extra_q = await db.execute(
+        select(BookingAmenity.quantity)
+        .join(Amenity, Amenity.id == BookingAmenity.amenityId)
+        .where(BookingAmenity.bookingId == booking.id, Amenity.name == EXTRA_BEDDING_NAME)
+    )
+    extra_beds = sum(int(q or 0) for q in extra_q.scalars().all())
+    return beds_in_rooms(rooms), extra_beds

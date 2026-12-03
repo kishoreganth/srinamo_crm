@@ -7,6 +7,7 @@ import { navigate } from '@/lib/navigate';
 import { uploadEnquiryRecording, useSaveEnquiry } from '@/hooks/useEnquiries';
 import { EnquiryForm, RecordingUploader, emptyEnquiryForm, formToBody, type EnquiryFormValue } from './form';
 import { AsyncButton } from '@/components/motion/async-button';
+import { errorMessage } from '@/lib/errors';
 
 export default function NewEnquiryPage() {
   const staffName = useAuthStore((s) => s.user?.name) || '';
@@ -33,8 +34,8 @@ export default function NewEnquiryPage() {
       localStorage.removeItem('enquiry-draft:new');
       toast.success('Enquiry saved');
       navigate(`/enquiries/${created.id}`);
-    } catch {
-      toast.error('Could not save the enquiry');
+    } catch (err) {
+      toast.error(errorMessage(err, 'Could not save the enquiry'));
     }
   };
 

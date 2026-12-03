@@ -9,7 +9,8 @@ export function asIdType(value?: string): IdType | undefined {
 
 export const guestPhoneSchema = z
   .string()
-  .regex(/^\+\d{8,15}$/, 'Enter the phone number');
+  .min(1, 'Enter the phone number')
+  .regex(/^\+\d{8,15}$/, 'Phone number is too short. Enter the full number (10 digits for India).');
 
 export const guestEmailSchema = z
   .string()

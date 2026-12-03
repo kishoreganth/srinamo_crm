@@ -23,14 +23,18 @@ const DialogOverlay = forwardRef<
 ));
 DialogOverlay.displayName = 'DialogOverlay';
 
+// Radix warns when a dialog has no Description. Most dialogs here are a title
+// plus a form, so they opt out by default; a dialog that renders
+// <DialogDescription> sets withDescription so the text stays linked.
 const DialogContent = forwardRef<
   HTMLDivElement,
-  ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, ...props }, ref) => (
+  ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & { withDescription?: boolean }
+>(({ className, children, withDescription = false, ...props }, ref) => (
   <DialogPortal>
     <DialogOverlay />
     <DialogPrimitive.Content
       ref={ref}
+      {...(withDescription ? {} : { 'aria-describedby': undefined })}
       className={cn(
         'motion-panel fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 rounded-card border border-line bg-surface p-6 text-ink shadow-lg',
         className

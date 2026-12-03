@@ -21,12 +21,20 @@ import { toast } from 'sonner';
 import PageHeader from '@/components/layout/page-header';
 import { ErrorState } from '@/components/layout/empty-state';
 import { AsyncButton } from '@/components/motion/async-button';
+import { errorMessage } from '@/lib/errors';
+
+// Duration is free text ("2 hours"); older rows may hold a bare number of minutes.
+function formatDuration(value?: string | number | null): string {
+  if (value === null || value === undefined || value === '') return '-';
+  const text = String(value).trim();
+  return /^\d+$/.test(text) ? `${text} min` : text;
+}
 
 const activitySchema = z.object({
   name: z.string().min(1),
   description: z.string().min(1),
   price: z.coerce.number().min(0),
-  duration: z.coerce.number().min(1),
+  duration: z.string().trim().min(1, 'Enter how long it takes, e.g. 2 hours'),
   maxCapacity: z.coerce.number().min(1),
 });
 
@@ -59,14 +67,14 @@ export default function ActivitiesPage() {
         name: data.name,
         description: data.description,
         price: data.price,
-        duration: String(data.duration),
+        duration: data.duration,
         maxParticipants: data.maxCapacity,
       });
       setShowActivityDialog(false);
       activityForm.reset();
       toast.success('Activity created');
-    } catch {
-      toast.error('Failed to create activity');
+    } catch (err) {
+      toast.error(errorMessage(err, 'Failed to create activity'));
     }
   };
 
@@ -87,8 +95,8 @@ export default function ActivitiesPage() {
       setShowBookDialog(false);
       bookForm.reset();
       toast.success('Activity booked');
-    } catch {
-      toast.error('Failed to book activity');
+    } catch (err) {
+      toast.error(errorMessage(err, 'Failed to book activity'));
     }
   };
 
@@ -122,7 +130,7 @@ export default function ActivitiesPage() {
             <p className="text-sm text-muted mb-3 line-clamp-2">{activity.description}</p>
             <div className="flex items-center gap-4 text-sm text-muted">
               <span className="font-semibold text-ink">{formatCurrency(activity.price)}</span>
-              <span className="flex items-center gap-1"><Clock className="h-3.5 w-3.5" />{activity.duration}min</span>
+              <span className="flex items-center gap-1"><Clock className="h-3.5 w-3.5" />{formatDuration(activity.duration)}</span>
               <span className="flex items-center gap-1"><Users className="h-3.5 w-3.5" />Max {activity.maxParticipants}</span>
             </div>
             {!activity.isActive && <Badge variant="secondary" className="mt-2">Inactive</Badge>}
@@ -173,7 +181,7 @@ export default function ActivitiesPage() {
             <div className="space-y-1"><Label>Description</Label><Textarea {...activityForm.register('description')} /></div>
             <div className="grid grid-cols-3 gap-3">
               <div className="space-y-1"><Label>Price (₹)</Label><Input type="number" {...activityForm.register('price')} /></div>
-              <div className="space-y-1"><Label>Duration (min)</Label><Input type="number" {...activityForm.register('duration')} /></div>
+              <div className="space-y-1"><Label>Duration</Label><Input placeholder="e.g. 2 hours" {...activityForm.register('duration')} /></div>
               <div className="space-y-1"><Label>Max Capacity</Label><Input type="number" {...activityForm.register('maxCapacity')} /></div>
             </div>
             <div className="flex justify-end gap-2">

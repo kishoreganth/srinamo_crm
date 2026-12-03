@@ -9,9 +9,11 @@ import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useCreateEvent, useEvents, useHoldEventRooms, usePartners } from '@/hooks/useCrm';
-import { formatCurrency, formatDate } from '@/lib/utils';
+import { enumLabel, formatCurrency, formatDate } from '@/lib/utils';
 import type { EventDeal } from '@/types';
-import { ErrorState } from '@/components/layout/empty-state';
+import { EmptyState, ErrorState } from '@/components/layout/empty-state';
+import { Gift } from 'lucide-react';
+import { errorMessage } from '@/lib/errors';
 
 export default function EventsPage() {
   const { data, isLoading, isError, refetch } = useEvents();
@@ -45,13 +47,13 @@ export default function EventsPage() {
             {(data || []).map((e) => (
               <TableRow key={e.id}>
                 <TableCell>{formatDate(e.eventDate)}</TableCell>
-                <TableCell>{e.type}</TableCell>
-                <TableCell>{e.venue}</TableCell>
+                <TableCell>{enumLabel(e.type)}</TableCell>
+                <TableCell>{enumLabel(e.venue)}</TableCell>
                 <TableCell>{e.pax}</TableCell>
                 <TableCell>{e.status}</TableCell>
                 <TableCell>{e.quotedAmount != null ? formatCurrency(e.quotedAmount) : '—'}</TableCell>
                 <TableCell>
-                  <Button size="sm" variant="outline" onClick={() => hold.mutate({ id: e.id, exclusive: e.exclusiveBuyout, nights: 1 }, { onSuccess: () => toast.success('Rooms held'), onError: () => toast.error('Hold failed') })}>
+                  <Button size="sm" variant="outline" onClick={() => hold.mutate({ id: e.id, exclusive: e.exclusiveBuyout, nights: 1 }, { onSuccess: () => toast.success('Rooms held'), onError: (err) => toast.error(errorMessage(err, 'Hold failed')) })}>
                     Hold rooms
                   </Button>
                 </TableCell>
@@ -59,6 +61,9 @@ export default function EventsPage() {
             ))}
           </TableBody>
         </Table>
+        {!isLoading && !(data || []).length && (
+          <EmptyState icon={Gift} title="No events yet" description="Weddings and group holds show here. Add one with New event." />
+        )}
       </Card>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
@@ -66,12 +71,12 @@ export default function EventsPage() {
           <div className="space-y-2">
             <Label>Type</Label>
             <select className="w-full rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink" value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}>
-              <option>WEDDING</option><option>BIRTHDAY</option><option>CORPORATE</option><option>OTHER</option>
+              {['WEDDING', 'BIRTHDAY', 'CORPORATE', 'OTHER'].map((t) => <option key={t} value={t}>{enumLabel(t)}</option>)}
             </select>
             <Label>Date</Label><Input type="date" value={form.eventDate} onChange={(e) => setForm({ ...form, eventDate: e.target.value })} />
             <Label>Venue</Label>
             <select className="w-full rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink" value={form.venue} onChange={(e) => setForm({ ...form, venue: e.target.value })}>
-              <option>LAWN</option><option>ROOFTOP</option><option>POOL</option><option>OTHER</option>
+              {['LAWN', 'ROOFTOP', 'POOL', 'OTHER'].map((v) => <option key={v} value={v}>{enumLabel(v)}</option>)}
             </select>
             <Label>Pax</Label><Input value={form.pax} onChange={(e) => setForm({ ...form, pax: e.target.value })} />
             <Label>Quote</Label><Input value={form.quotedAmount} onChange={(e) => setForm({ ...form, quotedAmount: e.target.value })} />
@@ -94,7 +99,7 @@ export default function EventsPage() {
               quotedAmount: form.quotedAmount ? Number(form.quotedAmount) : undefined,
               partnerId: form.partnerId || undefined,
               exclusiveBuyout: form.exclusiveBuyout,
-            }, { onSuccess: () => { toast.success('Event saved'); setOpen(false); }, onError: () => toast.error('Failed') })}>Save</Button>
+            }, { onSuccess: () => { toast.success('Event saved'); setOpen(false); }, onError: (err) => toast.error(errorMessage(err, 'Failed')) })}>Save</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

@@ -237,11 +237,11 @@ export default function ReportsPage() {
             <Card className="p-5">
               <h4 className="text-sm font-semibold mb-3">City Distribution</h4>
               {guestAnalytics?.cityDistribution.length ? (
-                <ResponsiveContainer width="100%" height={280}>
+                <ResponsiveContainer width="100%" height={Math.max(200, (guestAnalytics.cityDistribution?.length ?? 0) * 28 + 40)}>
                   <BarChart data={guestAnalytics.cityDistribution} layout="vertical">
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                    <XAxis type="number" tick={axisTick} />
-                    <YAxis type="category" dataKey="city" tick={axisTick} width={80} />
+                    <XAxis type="number" tick={axisTick} allowDecimals={false} />
+                    <YAxis type="category" dataKey="city" tick={axisTick} width={90} interval={0} />
                     <Tooltip contentStyle={chartTip} />
                     <Bar dataKey="count" fill="var(--accent)" radius={[0, 4, 4, 0]} />
                   </BarChart>

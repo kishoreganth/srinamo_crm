@@ -22,6 +22,7 @@ import { ClipboardCheck } from 'lucide-react';
 import { Reveal } from '@/components/motion/reveal';
 import { Ticker } from '@/components/motion/ticker';
 import { useReducedMotion } from '@/components/motion/reduced';
+import { errorMessage } from '@/lib/errors';
 
 const chartTip = { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, color: 'var(--text)' };
 
@@ -60,8 +61,8 @@ export default function DashboardPage() {
       setFlashId(id);
       window.setTimeout(() => setFlashId((current) => (current === id ? null : current)), 400);
       toast.success(ok);
-    } catch {
-      toast.error('Could not update the booking');
+    } catch (err) {
+      toast.error(errorMessage(err, 'Could not update the booking'));
     }
   };
 

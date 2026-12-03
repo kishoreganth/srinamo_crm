@@ -20,6 +20,7 @@ import { toast } from 'sonner';
 import { PhoneField } from '@/components/phone-field';
 import { displayPhone } from '@/lib/country-codes';
 import { asIdType, guestEmailSchema, guestPhoneSchema } from '@/lib/guest-form';
+import { errorMessage } from '@/lib/errors';
 
 const guestSchema = z.object({
   firstName: z.string().min(1, 'Required'),
@@ -61,8 +62,8 @@ export default function GuestsPage() {
       setShowDialog(false);
       form.reset();
       toast.success('Guest added');
-    } catch {
-      toast.error('Failed to add guest');
+    } catch (err) {
+      toast.error(errorMessage(err, 'Failed to add guest'));
     }
   };
 
@@ -94,8 +95,8 @@ export default function GuestsPage() {
                   const res = await importGuests.mutateAsync({ file, commit: false });
                   setImportPreview({ created: res.created, updated: res.updated, skipped: res.skipped, file });
                   toast.message(`Preview: ${res.created} new, ${res.updated} update, ${res.skipped} skip`);
-                } catch {
-                  toast.error('Import preview failed');
+                } catch (err) {
+                  toast.error(errorMessage(err, 'Import preview failed'));
                 }
               }}
             />
@@ -111,8 +112,8 @@ export default function GuestsPage() {
                   await importGuests.mutateAsync({ file: importPreview.file!, commit: true });
                   toast.success('Guests imported');
                   setImportPreview(null);
-                } catch {
-                  toast.error('Import failed');
+                } catch (err) {
+                  toast.error(errorMessage(err, 'Import failed'));
                 }
               }}
             >

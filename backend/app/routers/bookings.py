@@ -16,6 +16,9 @@ from app.models import (
 )
 from app.dependencies import get_current_user
 from app.serialize import row_to_dict
+from app.validation import Adults, Children, Quantity, is_admin, parse_datetime, today_ist
+from app.services.folio import sync_booking_total
+from app.services.inventory import EXTRA_BEDDING_NAME, beds_in_rooms, booking_capacity, check_capacity
 import math
 
 
@@ -47,7 +50,7 @@ class CompanionData(BaseModel):
 
 class AmenityPick(BaseModel):
     amenityId: str
-    quantity: int = 1
+    quantity: Quantity = 1
 
 
 class CreateBookingRequest(BaseModel):
@@ -59,8 +62,8 @@ class CreateBookingRequest(BaseModel):
     amenitySelections: Optional[list[AmenityPick]] = None
     checkIn: str
     checkOut: str
-    adults: int = 1
-    children: int = 0
+    adults: Adults = 1
+    children: Children = 0
     source: BookingSource = BookingSource.WALK_IN
     partnerId: Optional[str] = None
     specialRequests: Optional[str] = None
@@ -69,8 +72,8 @@ class CreateBookingRequest(BaseModel):
 
 class UpdateBookingStatusRequest(BaseModel):
     status: BookingStatus
-    actualAdults: Optional[int] = None
-    actualChildren: Optional[int] = None
+    actualAdults: Optional[Adults] = None
+    actualChildren: Optional[Children] = None
     primaryIdDocumentUrl: Optional[str] = None
     companions: Optional[list[CompanionData]] = None
 
@@ -79,8 +82,8 @@ class UpdateBookingRequest(BaseModel):
     checkIn: Optional[str] = None
     checkOut: Optional[str] = None
     roomId: Optional[str] = None
-    adults: Optional[int] = None
-    children: Optional[int] = None
+    adults: Optional[Adults] = None
+    children: Optional[Children] = None
     specialRequests: Optional[str] = None
 
 
@@ -195,12 +198,29 @@ async def _enqueue_booking_message(db, booking, template_key: str, user_id=None)
         pass
 
 
+async def _reprice_package(db, booking, paying: int) -> None:
+    """Make the PACKAGE folio line match the paying head count, then resync the total."""
+    line = (
+        await db.execute(select(FolioItem).where(FolioItem.bookingId == booking.id, FolioItem.category == "PACKAGE"))
+    ).scalars().first()
+    if line is not None and paying != (line.quantity or 0):
+        package = await db.get(DayPackage, booking.packageId) if booking.packageId else None
+        name = package.name if package else "Day package"
+        line.quantity = max(paying, 0)
+        line.description = f"{name} · {paying} paying guest{'s' if paying != 1 else ''}"
+    await sync_booking_total(db, booking.id)
+
+
 @router.post("")
 async def create_booking(body: CreateBookingRequest, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    ci = datetime.fromisoformat(body.checkIn)
-    co = datetime.fromisoformat(body.checkOut)
+    ci = parse_datetime(body.checkIn, "Check-in")
+    co = parse_datetime(body.checkOut, "Check-out")
     if ci >= co:
         raise HTTPException(400, "Check-out must be after check-in")
+    if ci.date() < today_ist() and not is_admin(user):
+        raise HTTPException(400, "Check-in date is in the past. Ask an admin to record a past stay.")
+    if body.adults + body.children < 1:
+        raise HTTPException(400, "Enter at least one person")
 
     from app.services.inventory import allocate_room
     from app.services.commission import accrue_commission
@@ -246,6 +266,8 @@ async def create_booking(body: CreateBookingRequest, user=Depends(get_current_us
             amenities.append(amenity)
             amenity_qty[amenity.id] = qty
             total_amount += Decimal(str(amenity.price or 0)) * qty
+    extra_beds = sum(qty for aid, qty in amenity_qty.items() if any(a.id == aid and a.name == EXTRA_BEDDING_NAME for a in amenities))
+    check_capacity(body.adults + body.children, beds_in_rooms(rooms), extra_beds)
 
     booking_code = await _generate_booking_code(db)
     room = rooms[0]
@@ -483,7 +505,8 @@ async def update_booking_status(id: str, body: UpdateBookingStatusRequest, user=
 
     allowed = ALLOWED_TRANSITIONS.get(booking.status, [])
     if body.status not in allowed:
-        raise HTTPException(400, f"Cannot transition from {booking.status} to {body.status}")
+        current = booking.status.value if hasattr(booking.status, "value") else booking.status
+        raise HTTPException(400, f"Cannot change a {current.replace('_', ' ').lower()} booking to {body.status.value.replace('_', ' ').lower()}")
 
     booking.status = body.status
     await db.flush()
@@ -494,10 +517,16 @@ async def update_booking_status(id: str, body: UpdateBookingStatusRequest, user=
         role = user.role.value if hasattr(user.role, "value") else str(user.role)
         if role != "ADMIN" and (body.primaryIdDocumentUrl or any(c.idDocumentUrl for c in body.companions or [])):
             raise HTTPException(403, "Reception cannot attach ID documents after a booking is saved")
-        if body.actualAdults is not None:
-            booking.actualAdults = body.actualAdults
-        if body.actualChildren is not None:
-            booking.actualChildren = body.actualChildren
+        if body.actualAdults is not None or body.actualChildren is not None:
+            adults = body.actualAdults if body.actualAdults is not None else (booking.adults or 0)
+            children = body.actualChildren if body.actualChildren is not None else (booking.children or 0)
+            if adults + children < 1:
+                raise HTTPException(400, "Enter at least one person")
+            beds, extra_beds = await booking_capacity(db, booking)
+            check_capacity(adults + children, beds, extra_beds)
+            booking.actualAdults = adults
+            booking.actualChildren = children
+            await _reprice_package(db, booking, adults)
 
         if body.primaryIdDocumentUrl:
             guest = await db.get(Guest, booking.guestId)
@@ -562,8 +591,8 @@ async def update_booking(id: str, body: UpdateBookingRequest, user=Depends(get_c
     if booking.status != "CONFIRMED":
         raise HTTPException(400, "Only confirmed bookings can be edited")
 
-    ci = datetime.fromisoformat(body.checkIn) if body.checkIn else booking.checkIn
-    co = datetime.fromisoformat(body.checkOut) if body.checkOut else booking.checkOut
+    ci = parse_datetime(body.checkIn, "Check-in") if body.checkIn else booking.checkIn
+    co = parse_datetime(body.checkOut, "Check-out") if body.checkOut else booking.checkOut
     target_room = body.roomId or booking.roomId
 
     if body.roomId or body.checkIn or body.checkOut:
@@ -586,10 +615,14 @@ async def update_booking(id: str, body: UpdateBookingRequest, user=Depends(get_c
     if body.specialRequests is not None:
         booking.specialRequests = body.specialRequests
 
-    if body.checkIn or body.checkOut or body.roomId:
-        room = await db.get(Room, booking.roomId)
-        if room:
-            booking.totalAmount = await _calculate_price(db, room.roomTypeId, booking.checkIn, booking.checkOut)
+    if body.adults is not None or body.children is not None:
+        people = (booking.adults or 0) + (booking.children or 0)
+        if people < 1:
+            raise HTTPException(400, "Enter at least one person")
+        beds, extra_beds = await booking_capacity(db, booking)
+        check_capacity(people, beds, extra_beds)
+        await _reprice_package(db, booking, booking.adults or 0)
+    await sync_booking_total(db, booking.id)
 
     await db.commit()
     await db.refresh(booking)

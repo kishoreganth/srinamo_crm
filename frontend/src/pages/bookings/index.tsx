@@ -19,6 +19,7 @@ import { useBulkReview, type BulkReviewResult } from '@/hooks/useCrm';
 import { formatCurrency, formatDate, getStatusColor } from '@/lib/utils';
 import { navigate } from '@/lib/navigate';
 import { useAuthStore } from '@/stores/auth.store';
+import { errorMessage } from '@/lib/errors';
 
 const SKIP_LABELS: Record<string, string> = {
   not_checked_out: 'not checked out',
@@ -105,7 +106,7 @@ export default function BookingsPage() {
           setSelected(new Set());
           setResend(false);
         },
-        onError: () => toast.error('Could not ask for reviews'),
+        onError: (err) => toast.error(errorMessage(err, 'Could not ask for reviews')),
       },
     );
   };
@@ -272,7 +273,7 @@ export default function BookingsPage() {
       </Card>
 
       <Dialog open={summary !== null} onOpenChange={(open) => { if (!open) setSummary(null); }}>
-        <DialogContent>
+        <DialogContent withDescription>
           <DialogHeader>
             <DialogTitle>Ask Review</DialogTitle>
             <DialogDescription>

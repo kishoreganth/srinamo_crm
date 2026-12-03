@@ -10,6 +10,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useEnquiryLookup, type Enquiry } from '@/hooks/useEnquiries';
 import { navigate } from '@/lib/navigate';
 import { useAuthStore } from '@/stores/auth.store';
+import { errorMessage } from '@/lib/errors';
 
 export const ENQUIRY_TYPES = [
   ['ROOM_STAY', 'Room stay'],
@@ -390,8 +391,8 @@ export function RecordingUploader({
       recorder.current = media;
       media.start();
       setRecording(true);
-    } catch {
-      toast.error('Microphone permission was blocked');
+    } catch (err) {
+      toast.error(errorMessage(err, 'Microphone permission was blocked'));
     }
   };
 
