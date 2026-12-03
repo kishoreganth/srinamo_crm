@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
-from typing import Optional
+from typing import Literal, Optional
 from pydantic import BaseModel
 from sqlalchemy import select, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -37,6 +37,7 @@ class CreateGuestRequest(BaseModel):
     notes: Optional[str] = None
     source: Optional[str] = None
     whatsappConsent: Optional[bool] = True
+    preferredLanguage: Literal["en", "ta"] = "en"
 
 
 class UpdateGuestRequest(BaseModel):
@@ -57,6 +58,7 @@ class UpdateGuestRequest(BaseModel):
     source: Optional[str] = None
     whatsappConsent: Optional[bool] = None
     dnd: Optional[bool] = None
+    preferredLanguage: Optional[Literal["en", "ta"]] = None
 
 
 router = APIRouter(prefix="/api/guests", tags=["Guests"])
@@ -88,6 +90,7 @@ async def create_guest(body: CreateGuestRequest, user=Depends(get_current_user),
         guest.notes = body.notes
     if body.whatsappConsent is not None:
         guest.whatsappConsent = body.whatsappConsent
+    guest.preferredLanguage = body.preferredLanguage
     if body.dateOfBirth:
         guest.dateOfBirth = dt.fromisoformat(body.dateOfBirth)
     if body.anniversary:

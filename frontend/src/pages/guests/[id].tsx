@@ -24,6 +24,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import api from '@/lib/api';
 import type { Booking } from '@/types';
 import { ConfirmDialog } from '@/components/motion/confirm-dialog';
+import { LanguageSelect } from '@/components/language-select';
 import { errorMessage, sendResultToast } from '@/lib/errors';
 
 interface Props {
@@ -43,6 +44,7 @@ export default function GuestDetailPage({ guestId }: Props) {
   const isAdmin = useAuthStore((s) => s.user?.role) === 'ADMIN';
   const [editForm, setEditForm] = useState({
     firstName: '', lastName: '', phone: '', email: '', address: '', city: '', state: '', idType: '', idNumber: '', notes: '',
+    preferredLanguage: 'en' as 'en' | 'ta',
   });
 
   if (isLoading) {
@@ -77,6 +79,7 @@ export default function GuestDetailPage({ guestId }: Props) {
       firstName: guest.firstName || '', lastName: guest.lastName || '', phone: guest.phone || '',
       email: guest.email || '', address: guest.address || '', city: guest.city || '',
       state: guest.state || '', idType: guest.idType || '', idNumber: guest.idNumber || '', notes: guest.notes || '',
+      preferredLanguage: guest.preferredLanguage === 'ta' ? 'ta' : 'en',
     });
     setShowEdit(true);
   };
@@ -322,6 +325,10 @@ export default function GuestDetailPage({ guestId }: Props) {
                 <Label>ID Number</Label>
                 <Input value={editForm.idNumber} onChange={(e) => setEditForm({ ...editForm, idNumber: e.target.value })} />
               </div>
+            </div>
+            <div className="space-y-1">
+              <Label>WhatsApp language</Label>
+              <LanguageSelect value={editForm.preferredLanguage} onChange={(e) => setEditForm({ ...editForm, preferredLanguage: e.target.value === 'ta' ? 'ta' : 'en' })} />
             </div>
             <div className="space-y-1">
               <Label>Address</Label>

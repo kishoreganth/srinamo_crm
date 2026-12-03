@@ -26,6 +26,7 @@ import { asIdType, guestEmailSchema, guestPhoneSchema } from '@/lib/guest-form';
 import { AsyncButton } from '@/components/motion/async-button';
 import { afterCheck } from '@/components/motion/reduced';
 import { errorMessage } from '@/lib/errors';
+import { LanguageSelect } from '@/components/language-select';
 
 const guestSchema = z.object({
   firstName: z.string().min(1, 'First name required'),
@@ -34,6 +35,7 @@ const guestSchema = z.object({
   email: guestEmailSchema,
   idType: z.string().optional(),
   idNumber: z.string().optional(),
+  preferredLanguage: z.enum(['en', 'ta']).default('en'),
 });
 
 export default function NewBookingPage() {
@@ -155,6 +157,7 @@ export default function NewBookingPage() {
         email: data.email?.trim() || undefined,
         idType: asIdType(data.idType),
         idNumber: data.idNumber,
+        preferredLanguage: data.preferredLanguage,
       });
       setSelectedGuest(guest);
       setShowGuestDialog(false);
@@ -598,6 +601,10 @@ export default function NewBookingPage() {
                 <Label>ID Number</Label>
                 <Input {...guestForm.register('idNumber')} />
               </div>
+            </div>
+            <div className="space-y-1">
+              <Label>WhatsApp language</Label>
+              <LanguageSelect {...guestForm.register('preferredLanguage')} />
             </div>
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => setShowGuestDialog(false)}>Cancel</Button>

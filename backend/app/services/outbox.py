@@ -24,7 +24,8 @@ async def enqueue_message(
     *,
     template_key: str,
     to_phone: str,
-    payload: dict[str, Any],
+    values: dict[str, Any],
+    language: str,
     related_type: str,
     related_id: str,
     user_id: str | None = None,
@@ -32,6 +33,9 @@ async def enqueue_message(
     consent: bool | None = True,
     dnd: bool = False,
 ) -> MessageOutbox:
+    from app.services.templates import payload_for
+
+    payload = payload_for(template_key, values, language)
     phone = normalize_phone(to_phone)
     if not phone:
         raise HTTPException(400, "Guest has no phone number")
@@ -99,15 +103,20 @@ async def process_outbox_item(db: AsyncSession, message_id: str) -> MessageOutbo
     try:
         async with httpx.AsyncClient(timeout=15) as client:
             resp = await client.post(url, json=body, headers=headers)
-        if resp.is_success:
-            data = {}
-            try:
-                data = resp.json()
-            except Exception:
-                pass
+        data = {}
+        try:
+            data = resp.json()
+        except Exception:
+            pass
+        provider_id = data.get("providerMessageId") if isinstance(data, dict) else None
+        if resp.is_success and provider_id:
+            # SENT means Meta accepted it: n8n returns Meta's message id only after the send call.
             row.status = OutboxStatus.SENT
             row.error = None
-            row.providerMessageId = data.get("providerMessageId") or data.get("id")
+            row.providerMessageId = str(provider_id)
+        elif resp.is_success:
+            row.error = f"n8n answered {resp.status_code} without a providerMessageId: {resp.text[:300]}"
+            row.status = OutboxStatus.FAILED if row.attempts >= MAX_ATTEMPTS else OutboxStatus.PENDING
         else:
             row.error = f"HTTP {resp.status_code}: {resp.text[:400]}"
             row.status = OutboxStatus.FAILED if row.attempts >= MAX_ATTEMPTS else OutboxStatus.PENDING

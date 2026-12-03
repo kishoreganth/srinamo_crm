@@ -26,7 +26,6 @@ class Settings(BaseSettings):
     N8N_WEBHOOK_BASE: str = "http://localhost:5678/webhook"
     N8N_WEBHOOK_SECRET: str = ""
     WHATSAPP_ENABLED: bool = False
-    WHATSAPP_TOKEN: str = ""
     WHATSAPP_PHONE_NUMBER_ID: str = ""
     PUBLIC_BASE_URL: str = "http://localhost:8088"
     RESORT_MAP_URL: str = "https://maps.app.goo.gl/srinamofarms"

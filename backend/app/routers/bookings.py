@@ -162,30 +162,20 @@ async def _set_booking_rooms_status(db, booking, status: str, housekeeping: bool
 async def _enqueue_booking_message(db, booking, template_key: str, user_id=None):
     from sqlalchemy.orm import selectinload
     from app.services.outbox import dispatch_after_commit, enqueue_message, guest_can_message
-    from app.config import get_settings
     result = await db.execute(
         select(Booking).options(selectinload(Booking.guest), selectinload(Booking.room)).where(Booking.id == booking.id)
     )
     booking = result.scalar_one_or_none() or booking
     guest = booking.guest
-    settings = get_settings()
+    from app.services.templates import booking_params, language_of
     try:
         phone, consent, dnd = guest_can_message(guest, guest.phone if guest else None)
-        payload = {
-            "guestName": guest.firstName if guest else "",
-            "bookingCode": booking.bookingCode,
-            "roomNumber": booking.room.roomNumber if booking.room else "",
-            "checkIn": booking.checkIn.isoformat() if booking.checkIn else "",
-            "checkOut": booking.checkOut.isoformat() if booking.checkOut else "",
-            "totalAmount": float(booking.totalAmount or 0),
-            "mapUrl": settings.RESORT_MAP_URL,
-            "reviewUrl": settings.REVIEW_URL,
-        }
         msg = await enqueue_message(
             db,
             template_key=template_key,
             to_phone=phone,
-            payload=payload,
+            values=booking_params(booking, guest, booking.room),
+            language=language_of(guest),
             related_type="BOOKING",
             related_id=booking.id,
             user_id=user_id,

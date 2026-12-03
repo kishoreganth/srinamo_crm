@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Optional
+from typing import Literal, Optional
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -17,6 +17,7 @@ from app.services.commission import accrue_commission
 from app.services.inventory import allocate_room
 from app.services.outbox import dispatch_after_commit, enqueue_message, guest_can_message
 from app.services.phone import normalize_phone
+from app.services.templates import lead_params
 from app.validation import Adults, Children, NonNegativeMoney, Participants, RequiredText, parse_datetime
 
 router = APIRouter(prefix="/api/leads", tags=["Leads"], dependencies=[Depends(require_admin)])
@@ -37,6 +38,7 @@ class LeadBody(BaseModel):
     occasion: str = "STAY"
     stage: Optional[str] = None
     expectedValue: Optional[NonNegativeMoney] = None
+    preferredLanguage: Literal["en", "ta"] = "en"
     lostReason: Optional[str] = None
     nextFollowUpAt: Optional[str] = None
     ownerUserId: Optional[str] = None
@@ -230,6 +232,7 @@ def _apply(lead: Lead, body: LeadBody):
         lead.stage = body.stage
     lead.expectedValue = Decimal(str(body.expectedValue)) if body.expectedValue is not None else None
     lead.lostReason = body.lostReason
+    lead.preferredLanguage = body.preferredLanguage
     lead.nextFollowUpAt = parse_datetime(body.nextFollowUpAt, "Next follow-up") if body.nextFollowUpAt else None
     lead.ownerUserId = body.ownerUserId
     lead.partnerId = body.partnerId
@@ -561,12 +564,9 @@ async def send_quote(id: str, force: bool = False, user=Depends(get_current_user
         db,
         template_key="lead-quote",
         to_phone=phone,
-        payload={
-            "guestName": lead.name,
-            "occasion": lead.occasion.value if hasattr(lead.occasion, "value") else lead.occasion,
-            "expectedValue": float(lead.expectedValue) if lead.expectedValue else None,
-            "notes": lead.notes,
-        },
+        # Only the template's parameters go out; lead.notes are internal staff notes.
+        values=lead_params(lead),
+        language=lead.preferredLanguage or "en",
         related_type="LEAD",
         related_id=lead.id,
         user_id=user.id,

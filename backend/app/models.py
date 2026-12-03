@@ -298,6 +298,8 @@ class Guest(Base):
     source: Mapped[GuestSource | None] = mapped_column(guest_source_enum, nullable=True)
     whatsappConsent: Mapped[bool] = mapped_column(Boolean, default=True)
     dnd: Mapped[bool] = mapped_column(Boolean, default=False)
+    # WhatsApp template language: 'en' or 'ta' (app/services/templates.py LANGUAGES).
+    preferredLanguage: Mapped[str] = mapped_column(String, default="en", server_default="en", nullable=False)
     lastStayOccasion: Mapped[str | None] = mapped_column(String, nullable=True)
     tags: Mapped[str | None] = mapped_column(Text, nullable=True)
     totalStays: Mapped[int] = mapped_column(Integer, default=0)
@@ -706,6 +708,7 @@ class Lead(Base):
     occasion: Mapped[LeadOccasion] = mapped_column(lead_occasion_enum, default=LeadOccasion.STAY)
     stage: Mapped[LeadStage] = mapped_column(SAEnum(LeadStage, name="LeadStage"), default=LeadStage.NEW)
     expectedValue: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    preferredLanguage: Mapped[str] = mapped_column(String, default="en", server_default="en", nullable=False)
     lostReason: Mapped[str | None] = mapped_column(String, nullable=True)
     nextFollowUpAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ownerUserId: Mapped[str | None] = mapped_column(String, ForeignKey("User.id"), nullable=True)
