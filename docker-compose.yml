@@ -79,20 +79,44 @@ services:
     volumes:
       - ./frontend/src:/app/src
 
+  # Sends the backend's queued messages: retries every 5 minutes, check-in
+  # reminders and birthday wishes at 08:00 IST, iCal sync every 15 minutes.
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    command: ["arq", "app.worker.WorkerSettings"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-srinamo}:${POSTGRES_PASSWORD:-srinamo_secret_change_me}@postgres:5432/${POSTGRES_DB:-srinamo_pms}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # WhatsApp workflows: generated into n8n/workflows, loaded with n8n/import-workflows.sh.
+  # n8n 2.x has no basic auth: the first visit to the editor creates the owner account.
   n8n:
-    image: n8nio/n8n:latest
+    image: docker.n8n.io/n8nio/n8n:2.28.6
     restart: unless-stopped
     environment:
-      - N8N_BASIC_AUTH_ACTIVE=true
-      - N8N_BASIC_AUTH_USER=${N8N_BASIC_AUTH_USER:-admin}
-      - N8N_BASIC_AUTH_PASSWORD=${N8N_BASIC_AUTH_PASSWORD:-n8n_secret_change_me}
       - WEBHOOK_URL=http://n8n:5678
+      - GENERIC_TIMEZONE=Asia/Kolkata
+      - TZ=Asia/Kolkata
+      - "N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY:?Set N8N_ENCRYPTION_KEY in .env and keep a copy, n8n credentials cannot be decrypted without it}"
       - N8N_WEBHOOK_SECRET=${N8N_WEBHOOK_SECRET}
       - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
+      - WHATSAPP_PHONE_NUMBER_ID=${WHATSAPP_PHONE_NUMBER_ID:-}
+      - N8N_DIAGNOSTICS_ENABLED=false
     ports:
       - "5678:5678"
     volumes:
       - n8n_data:/home/node/.n8n
+      - ./n8n/workflows:/workflows:ro
 
   nginx:
     image: nginx:alpine

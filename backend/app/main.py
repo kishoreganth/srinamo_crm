@@ -35,6 +35,7 @@ from app.routers import (
     inventory,
     webhooks,
     ical,
+    campaigns,
     feedback,
     enquiries,
     settings,
@@ -61,7 +62,8 @@ class AppJSONResponse(JSONResponse):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    assert_production_secrets(node_env(), get_settings().JWT_SECRET)
+    settings = get_settings()
+    assert_production_secrets(node_env(), settings.JWT_SECRET, settings.N8N_WEBHOOK_SECRET)
     yield
     await disconnect_db()
 
@@ -106,6 +108,7 @@ app.include_router(actions.router)
 app.include_router(inventory.router)
 app.include_router(webhooks.router)
 app.include_router(ical.router)
+app.include_router(campaigns.router)
 app.include_router(feedback.router)
 app.include_router(enquiries.router)
 app.include_router(settings.router)

@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -13,17 +14,9 @@ from app.models import Booking, Guest, MessageOutbox, Payment
 from app.serialize import row_to_dict
 from app.services.outbox import dispatch_after_commit, enqueue_message, guest_can_message
 from app.services.phone import normalize_phone
+from app.services.templates import booking_params, guest_params, language_of
 
 router = APIRouter(prefix="/api/actions", tags=["Actions"])
-
-BOOKING_TEMPLATES = {
-    "confirmation": "booking-confirmed",
-    "pre-arrival": "checkin-reminder",
-    "payment-reminder": "payment-reminder",
-    "review": "review-ask",
-    "upsell": "in-stay-upsell",
-    "winback": "win-back",
-}
 
 
 class ActionBody(BaseModel):
@@ -35,27 +28,10 @@ class ReviewBulkBody(BaseModel):
     force: bool = False
 
 
-async def _booking_payload(db: AsyncSession, booking: Booking) -> dict:
-    settings = get_settings()
-    guest = booking.guest
-    room = booking.room
-    paid = 0.0
-    if booking.payments:
-        from app.services.folio import net_paid
-        paid = float(net_paid(booking.payments))
-    return {
-        "guestName": guest.firstName if guest else "",
-        "phone": guest.phone if guest else "",
-        "bookingCode": booking.bookingCode,
-        "roomNumber": room.roomNumber if room else "",
-        "checkIn": booking.checkIn.isoformat() if booking.checkIn else "",
-        "checkOut": booking.checkOut.isoformat() if booking.checkOut else "",
-        "totalAmount": float(booking.totalAmount or 0),
-        "paidAmount": paid,
-        "balance": float(booking.totalAmount or 0) - paid,
-        "mapUrl": settings.RESORT_MAP_URL,
-        "reviewUrl": settings.REVIEW_URL,
-    }
+def _booking_values(booking: Booking) -> dict:
+    from app.services.folio import folio_total, net_paid
+    balance = Decimal(str(booking.totalAmount or 0)) - net_paid(booking.payments or [])
+    return booking_params(booking, booking.guest, booking.room, balance=balance)
 
 
 async def _load_booking(db: AsyncSession, booking_id: str) -> Booking:
@@ -84,12 +60,12 @@ async def _send_booking(db, booking: Booking, template_key: str, user, force: bo
     _assert_force(user, force)
     guest = booking.guest
     phone, consent, dnd = guest_can_message(guest, guest.phone if guest else None)
-    payload = await _booking_payload(db, booking)
     msg = await enqueue_message(
         db,
         template_key=template_key,
         to_phone=phone,
-        payload=payload,
+        values=_booking_values(booking),
+        language=language_of(guest),
         related_type="BOOKING",
         related_id=booking.id,
         user_id=getattr(user, "id", None),
@@ -158,7 +134,8 @@ async def _review_one(db: AsyncSession, booking_id: str, user, force: bool) -> d
             db,
             template_key="review-ask",
             to_phone=phone,
-            payload=await _booking_payload(db, booking),
+            values=_booking_values(booking),
+            language=language_of(guest),
             related_type="BOOKING",
             related_id=booking.id,
             user_id=getattr(user, "id", None),
@@ -198,12 +175,12 @@ async def guest_review(id: str, body: ActionBody = ActionBody(), user=Depends(ge
         raise HTTPException(404, "Guest not found")
     _assert_force(user, body.force)
     phone, consent, dnd = guest_can_message(guest, guest.phone)
-    settings = get_settings()
     msg = await enqueue_message(
         db,
         template_key="review-ask",
         to_phone=phone,
-        payload={"guestName": guest.firstName, "reviewUrl": settings.REVIEW_URL},
+        values=guest_params(guest),
+        language=language_of(guest),
         related_type="GUEST",
         related_id=guest.id,
         user_id=user.id,
@@ -227,7 +204,8 @@ async def guest_winback(id: str, body: ActionBody = ActionBody(), user=Depends(g
         db,
         template_key="win-back",
         to_phone=phone,
-        payload={"guestName": guest.firstName, "code": "RETURN10"},
+        values=guest_params(guest),
+        language=language_of(guest),
         related_type="GUEST",
         related_id=guest.id,
         user_id=user.id,

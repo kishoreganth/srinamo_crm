@@ -32,6 +32,7 @@ import {
 import type { Lead, LeadStage } from '@/types';
 import { cn, enumLabel, formatCurrency, formatDate, getStatusColor } from '@/lib/utils';
 import { PhoneField } from '@/components/phone-field';
+import { LanguageSelect } from '@/components/language-select';
 import { errorMessage } from '@/lib/errors';
 
 const STAGES: LeadStage[] = ['NEW', 'CONTACTED', 'QUOTED', 'HOLD', 'WON', 'LOST'];
@@ -145,7 +146,7 @@ export default function LeadsPage() {
   const [loadingMore, setLoadingMore] = useState('');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [showNew, setShowNew] = useState(false);
-  const [form, setForm] = useState({ name: '', phone: '', email: '', occasion: 'STAY', source: 'PHONE', expectedValue: '', partnerId: '', notes: '' });
+  const [form, setForm] = useState({ name: '', phone: '', email: '', occasion: 'STAY', source: 'PHONE', expectedValue: '', partnerId: '', notes: '', preferredLanguage: 'en' as 'en' | 'ta' });
   const [openLead, setOpenLead] = useState<Lead | null>(null);
   const [convertLead, setConvertLead] = useState<Lead | null>(null);
   const [lostLead, setLostLead] = useState<Lead | null>(null);
@@ -312,6 +313,7 @@ export default function LeadsPage() {
         expectedValue: form.expectedValue ? Number(form.expectedValue) : undefined,
         partnerId: form.partnerId || undefined,
         notes: form.notes || undefined,
+        preferredLanguage: form.preferredLanguage,
       });
       toast.success('Lead created');
       setShowNew(false);
@@ -606,6 +608,7 @@ export default function LeadsPage() {
               <Label>Name</Label><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
               <Label>Phone</Label><PhoneField value={form.phone} onChange={(phone) => setForm({ ...form, phone })} />
               <Label>Email</Label><Input value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+              <Label>WhatsApp language</Label><LanguageSelect value={form.preferredLanguage} onChange={(e) => setForm({ ...form, preferredLanguage: e.target.value === 'ta' ? 'ta' : 'en' })} />
               <Label>Occasion</Label>
               <select className="w-full rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink" value={form.occasion} onChange={(e) => setForm({ ...form, occasion: e.target.value })}>
                 {OCCASIONS.map((occasion) => <option key={occasion} value={occasion}>{enumLabel(occasion)}</option>)}

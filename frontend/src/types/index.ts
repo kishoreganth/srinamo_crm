@@ -92,6 +92,7 @@ export interface Guest {
   source?: GuestSource;
   whatsappConsent?: boolean;
   dnd?: boolean;
+  preferredLanguage?: 'en' | 'ta';
   lastStayOccasion?: string;
   totalStays: number;
   totalSpent: number;
@@ -116,6 +117,7 @@ export interface CreateGuestRequest {
   notes?: string;
   source?: GuestSource;
   whatsappConsent?: boolean;
+  preferredLanguage?: 'en' | 'ta';
 }
 
 export interface Lead {
@@ -126,6 +128,7 @@ export interface Lead {
   source: GuestSource;
   occasion: LeadOccasion;
   stage: LeadStage;
+  preferredLanguage?: 'en' | 'ta';
   expectedValue?: number;
   lostReason?: string;
   nextFollowUpAt?: string;

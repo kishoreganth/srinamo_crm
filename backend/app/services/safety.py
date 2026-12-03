@@ -15,11 +15,13 @@ _lock = asyncio.Lock()
 _buckets: dict[str, list[float]] = {}
 
 
-def assert_production_secrets(node_env: str | None, jwt_secret: str) -> None:
+def assert_production_secrets(node_env: str | None, jwt_secret: str, webhook_secret: str | None = None) -> None:
     if (node_env or "").lower() != "production":
         return
     if jwt_secret in DEFAULT_JWT_SECRETS or jwt_secret.startswith("change-me"):
         raise RuntimeError("Refusing to start: set JWT_SECRET before NODE_ENV=production")
+    if webhook_secret is not None and (not webhook_secret.strip() or webhook_secret.startswith("change-me")):
+        raise RuntimeError("Refusing to start: set N8N_WEBHOOK_SECRET before NODE_ENV=production")
 
 
 async def rate_limit(key: str, limit: int, window_seconds: float) -> None:

@@ -20,6 +20,7 @@ import { toast } from 'sonner';
 import { PhoneField } from '@/components/phone-field';
 import { displayPhone } from '@/lib/country-codes';
 import { asIdType, guestEmailSchema, guestPhoneSchema } from '@/lib/guest-form';
+import { LanguageSelect } from '@/components/language-select';
 import { errorMessage } from '@/lib/errors';
 
 const guestSchema = z.object({
@@ -33,6 +34,7 @@ const guestSchema = z.object({
   city: z.string().optional(),
   state: z.string().optional(),
   country: z.string().optional(),
+  preferredLanguage: z.enum(['en', 'ta']).default('en'),
 });
 
 export default function GuestsPage() {
@@ -55,6 +57,7 @@ export default function GuestsPage() {
         email: formData.email?.trim() || undefined,
         idType: asIdType(formData.idType),
         idNumber: formData.idNumber,
+        preferredLanguage: formData.preferredLanguage,
         address: formData.address,
         city: formData.city,
         state: formData.state,
@@ -231,6 +234,10 @@ export default function GuestsPage() {
                 <Label>ID Number</Label>
                 <Input {...form.register('idNumber')} />
               </div>
+            </div>
+            <div className="space-y-1">
+              <Label>WhatsApp language</Label>
+              <LanguageSelect {...form.register('preferredLanguage')} />
             </div>
             <div className="space-y-1">
               <Label>Address</Label>

@@ -25,7 +25,8 @@ async def whatsapp_callback(
     db: AsyncSession = Depends(get_db),
 ):
     settings = get_settings()
-    if settings.N8N_WEBHOOK_SECRET and x_webhook_secret != settings.N8N_WEBHOOK_SECRET:
+    # Always required: with no secret configured nobody may post statuses.
+    if not settings.N8N_WEBHOOK_SECRET or x_webhook_secret != settings.N8N_WEBHOOK_SECRET:
         raise HTTPException(401, "Invalid webhook secret")
     row = await db.get(MessageOutbox, body.messageId)
     if not row:

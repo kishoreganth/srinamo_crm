@@ -26,6 +26,8 @@ import type { RoomType, MenuItem, Activity, Amenity } from '@/types';
 import { useAmenities, useDisableAmenity, useSaveAmenity } from '@/hooks/useAmenities';
 import { usePackages } from '@/hooks/usePackages';
 import { errorMessage } from '@/lib/errors';
+import { LanguageSelect } from '@/components/language-select';
+import { ConfirmDialog } from '@/components/motion/confirm-dialog';
 
 function RoomTypesTab() {
   const { data: roomTypes, isLoading } = useRoomTypes();
@@ -494,28 +496,100 @@ function StaffTab() {
 
 function WhatsAppTab() {
   const [phone, setPhone] = useState('');
+  const [language, setLanguage] = useState<'en' | 'ta'>('en');
   const [busy, setBusy] = useState(false);
   const [testFailed, setTestFailed] = useState(false);
 
   const sendTest = async () => {
-    if (!phone.trim()) {
-      toast.error('Enter a phone number');
+    if (phone.replace(/\D/g, '').length < 10) {
+      toast.error('Enter the full phone number with country code');
       return;
     }
     setTestFailed(false);
     setBusy(true);
     try {
-      const res = await api.post(`/notifications/test-whatsapp?phone=${encodeURIComponent(phone.trim())}`);
-      const data = res.data as { success?: boolean; error?: string; status?: number };
+      const res = await api.post('/notifications/test-whatsapp', null, { params: { phone: phone.trim(), language } });
+      const data = res.data as { success?: boolean; error?: string; status?: string };
       if (data.success) {
-        toast.success('Test queued to n8n');
+        toast.success('Test sent: Meta accepted the message');
       } else {
-        setTestFailed(true);
-        toast.error(data.error || `Failed (${data.status ?? 'no n8n'})`);
+        setTestFailed(data.status !== 'SKIPPED');
+        if (data.status === 'SKIPPED') toast.message(data.error || 'Not sent: WhatsApp is off');
+        else toast.error(data.error || `Not sent (${data.status})`);
       }
     } catch (err) {
       setTestFailed(true);
-      toast.error(errorMessage(err, 'Test send failed — is n8n running?'));
+      toast.error(errorMessage(err, 'Test send failed'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">WhatsApp test send</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4 max-w-xl">
+          <p className="text-sm text-muted">
+            Sends a sample <code>booking_confirmed</code> template through the outbox and n8n, like a real booking.
+            The message text lives in Meta (English and Tamil). Nothing is sent while <code>WHATSAPP_ENABLED=false</code>.
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <Label>Admin phone</Label>
+              <Input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="91XXXXXXXXXX" />
+            </div>
+            <div className="space-y-1">
+              <Label>Language</Label>
+              <LanguageSelect value={language} onChange={(e) => setLanguage(e.target.value === 'ta' ? 'ta' : 'en')} />
+            </div>
+          </div>
+          <AsyncButton onClick={sendTest} pending={busy} failed={testFailed}>Send test</AsyncButton>
+        </CardContent>
+      </Card>
+      <PromoCampaignCard />
+    </div>
+  );
+}
+
+function PromoCampaignCard() {
+  const empty = { title: '', offer: '', validFrom: '', validTo: '' };
+  const [form, setForm] = useState(empty);
+  const [recipients, setRecipients] = useState<number | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const ready = form.title.trim() && form.offer.trim() && form.validFrom && form.validTo;
+  const post = (dryRun: boolean) => api.post('/campaigns/promo', { ...form, dryRun });
+
+  const preview = async () => {
+    if (!ready) { toast.error('Fill in the title, offer and both dates'); return; }
+    setBusy(true);
+    try {
+      const res = await post(true);
+      setRecipients(res.data.recipients);
+      if (res.data.recipients === 0) toast.message('No guests have WhatsApp consent');
+      else setConfirmOpen(true);
+    } catch (err) {
+      toast.error(errorMessage(err, 'Could not count recipients'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const send = async () => {
+    setBusy(true);
+    try {
+      const res = await post(false);
+      setConfirmOpen(false);
+      setForm(empty);
+      toast.success(res.data.whatsappEnabled
+        ? `Queued for ${res.data.recipients} guests. The worker sends them over the next few minutes.`
+        : `Saved for ${res.data.recipients} guests but not sent: WhatsApp is off.`);
+    } catch (err) {
+      toast.error(errorMessage(err, 'Could not queue the promo'));
     } finally {
       setBusy(false);
     }
@@ -524,19 +598,42 @@ function WhatsAppTab() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-base">WhatsApp test send</CardTitle>
+        <CardTitle className="text-base">Promo campaign</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4 max-w-xl">
         <p className="text-sm text-muted">
-          Sends the <code>booking-confirmed</code> template to this number via n8n. Tamil/English copy lives in Meta, not here.
-          Leave <code>WHATSAPP_ENABLED=false</code> until the Cloud API node is wired.
+          Sends the <code>promo_offer</code> template to every guest with WhatsApp consent who is not on do-not-disturb,
+          in their language. A guest gets at most one promo in 12 hours.
         </p>
         <div className="space-y-1">
-          <Label>Admin phone</Label>
-          <Input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="91XXXXXXXXXX" />
+          <Label>Title</Label>
+          <Input value={form.title} maxLength={60} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="Monsoon weekdays" />
         </div>
-        <AsyncButton onClick={sendTest} pending={busy} failed={testFailed}>Send test</AsyncButton>
+        <div className="space-y-1">
+          <Label>Offer</Label>
+          <Input value={form.offer} maxLength={160} onChange={(e) => setForm({ ...form, offer: e.target.value })} placeholder="20% off day packages, Monday to Thursday" />
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="space-y-1">
+            <Label>Valid from</Label>
+            <Input type="date" value={form.validFrom} onChange={(e) => setForm({ ...form, validFrom: e.target.value })} />
+          </div>
+          <div className="space-y-1">
+            <Label>Valid to</Label>
+            <Input type="date" value={form.validTo} min={form.validFrom || undefined} onChange={(e) => setForm({ ...form, validTo: e.target.value })} />
+          </div>
+        </div>
+        <AsyncButton onClick={preview} pending={busy}>Review and send</AsyncButton>
       </CardContent>
+      <ConfirmDialog
+        open={confirmOpen}
+        title="Send this promo?"
+        description={`"${form.title}" goes to ${recipients ?? 0} guests on WhatsApp. This cannot be recalled once sent.`}
+        confirmLabel={`Send to ${recipients ?? 0} guests`}
+        pending={busy}
+        onOpenChange={setConfirmOpen}
+        onConfirm={send}
+      />
     </Card>
   );
 }

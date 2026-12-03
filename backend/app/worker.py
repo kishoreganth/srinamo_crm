@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from arq.connections import RedisSettings
 from sqlalchemy import select
@@ -78,9 +79,8 @@ async def sync_ical_feeds(ctx):
 
 async def enqueue_prearrival(ctx):
     from app.services.outbox import enqueue_message, guest_can_message
-    from app.config import get_settings
+    from app.services.templates import booking_params, language_of
     factory = _session_factory()
-    settings = get_settings()
     now = datetime.now(timezone.utc)
     window_start = now + timedelta(hours=20)
     window_end = now + timedelta(hours=28)
@@ -105,12 +105,8 @@ async def enqueue_prearrival(ctx):
                     db,
                     template_key="checkin-reminder",
                     to_phone=phone,
-                    payload={
-                        "guestName": guest.firstName if guest else "",
-                        "bookingCode": booking.bookingCode,
-                        "checkIn": booking.checkIn.isoformat() if booking.checkIn else "",
-                        "mapUrl": settings.RESORT_MAP_URL,
-                    },
+                    values=booking_params(booking, guest, booking.room),
+                    language=language_of(guest),
                     related_type="BOOKING",
                     related_id=booking.id,
                     consent=consent,
@@ -121,9 +117,49 @@ async def enqueue_prearrival(ctx):
         await db.commit()
 
 
+async def enqueue_birthdays(ctx):
+    """Queue a birthday wish for each consenting guest whose birthday is today (IST)."""
+    from sqlalchemy import extract
+    from app.models import Guest
+    from app.services.outbox import enqueue_message
+    from app.services.templates import IST, guest_params, language_of
+
+    today = datetime.now(IST).date()
+    factory = _session_factory()
+    async with factory() as db:
+        guests = (
+            await db.execute(
+                select(Guest).where(
+                    Guest.deletedAt.is_(None),
+                    Guest.dateOfBirth.is_not(None),
+                    Guest.whatsappConsent == True,  # noqa: E712
+                    Guest.dnd == False,  # noqa: E712
+                    extract("month", Guest.dateOfBirth) == today.month,
+                    extract("day", Guest.dateOfBirth) == today.day,
+                )
+            )
+        ).scalars().all()
+        for guest in guests:
+            try:
+                await enqueue_message(
+                    db,
+                    template_key="birthday",
+                    to_phone=guest.phone,
+                    values=guest_params(guest),
+                    language=language_of(guest),
+                    related_type="GUEST",
+                    related_id=guest.id,  # the outbox 12-hour key stops a second wish the same day
+                )
+            except Exception:
+                continue
+        await db.commit()
+
+
 class WorkerSettings:
     redis_settings = _redis()
-    functions = [process_pending_outbox, enqueue_prearrival, sync_ical_feeds]
+    # Cron times below are IST, not the container's UTC clock.
+    timezone = ZoneInfo("Asia/Kolkata")
+    functions = [process_pending_outbox, enqueue_prearrival, enqueue_birthdays, sync_ical_feeds]
     cron_jobs = [
         # every 5 minutes
         # arq cron format via cron()
@@ -139,6 +175,7 @@ try:
     WorkerSettings.cron_jobs = [
         cron(process_pending_outbox, minute={0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55}),
         cron(enqueue_prearrival, hour={8}, minute={0}),
+        cron(enqueue_birthdays, hour={8}, minute={0}),
         cron(sync_ical_feeds, minute={0, 15, 30, 45}),
     ]
 except Exception:
