@@ -25,6 +25,7 @@ import { displayPhone } from '@/lib/country-codes';
 import { asIdType, guestEmailSchema, guestPhoneSchema } from '@/lib/guest-form';
 import { AsyncButton } from '@/components/motion/async-button';
 import { afterCheck } from '@/components/motion/reduced';
+import { errorMessage } from '@/lib/errors';
 
 const guestSchema = z.object({
   firstName: z.string().min(1, 'First name required'),
@@ -57,6 +58,7 @@ export default function NewBookingPage() {
   const [showGuestDialog, setShowGuestDialog] = useState(false);
 
   const sameDay = Boolean(checkIn && checkOut && checkIn === checkOut);
+  const datesInverted = Boolean(checkIn && checkOut && checkOut < checkIn);
   const stayCheckIn = sameDay ? `${checkIn}T00:00:00` : checkIn;
   const stayCheckOut = sameDay ? `${checkOut}T23:59:00` : checkOut;
 
@@ -64,7 +66,11 @@ export default function NewBookingPage() {
   const { data: allRooms } = useRooms();
   const { data: roomTypes } = useRoomTypes();
   const roomTypeFilter = selectedRoomType && selectedRoomType !== 'all' ? selectedRoomType : undefined;
-  const { data: availableRooms } = useAvailableRooms(stayCheckIn, stayCheckOut, roomTypeFilter);
+  const { data: availableRooms } = useAvailableRooms(
+    datesInverted ? undefined : stayCheckIn,
+    datesInverted ? undefined : stayCheckOut,
+    roomTypeFilter,
+  );
   const { data: amenities } = useAmenities();
   const { data: packages } = usePackages();
   const createBooking = useCreateBooking();
@@ -98,7 +104,7 @@ export default function NewBookingPage() {
       } else if (row.phone) {
         setGuestSearch(row.phone);
       }
-    }).catch(() => toast.error('Could not load the enquiry'));
+    }).catch((err) => toast.error(errorMessage(err, 'Could not load the enquiry')));
     return () => { cancelled = true; };
   }, [enquiryId]);
 
@@ -116,7 +122,7 @@ export default function NewBookingPage() {
     }
   }, [allRooms]);
 
-  const nights = checkIn && checkOut && !sameDay ? getDaysBetween(checkIn, checkOut) : 0;
+  const nights = checkIn && checkOut && !sameDay && !datesInverted ? getDaysBetween(checkIn, checkOut) : 0;
   const partySize = Math.max(people, 1 + extraGuests.length);
   const payingGuests = Math.max(0, partySize - underFive);
   const bedCapacity = selectedRooms.reduce((sum, room) => sum + (room.roomType?.maxOccupancy || 0), 0);
@@ -154,15 +160,15 @@ export default function NewBookingPage() {
       setShowGuestDialog(false);
       guestForm.reset();
       toast.success('Guest created');
-    } catch {
-      toast.error('Failed to create guest');
+    } catch (err) {
+      toast.error(errorMessage(err, 'Failed to create guest'));
     }
   };
 
   const handleSubmit = async () => {
     const missing = [
       !selectedGuest && 'a guest',
-      (!checkIn || !checkOut) && 'the dates',
+      (!checkIn || !checkOut || datesInverted) && 'valid dates',
       !selectedRooms.length && 'a room',
       !packageId && 'a day package',
     ].filter(Boolean);
@@ -195,10 +201,10 @@ export default function NewBookingPage() {
       toast.success('Booking created successfully');
       setSavingBooking(false);
       afterCheck(() => navigate('/bookings'));
-    } catch {
+    } catch (err) {
       setSaveFailed(true);
       setSavingBooking(false);
-      toast.error('Failed to create booking');
+      toast.error(errorMessage(err, 'Failed to create booking'));
     }
   };
 
@@ -256,8 +262,12 @@ export default function NewBookingPage() {
           </div>
           <div className="space-y-2">
             <Label>Check-out Date</Label>
-            <Input type="date" value={checkOut} onChange={(e) => setCheckOut(e.target.value)} />
-            <p className="text-xs text-muted">For a day package, use the same date for both.</p>
+            <Input type="date" value={checkOut} min={checkIn || undefined} onChange={(e) => setCheckOut(e.target.value)} />
+            {datesInverted ? (
+              <p className="text-xs text-danger">Check-out is before check-in.</p>
+            ) : (
+              <p className="text-xs text-muted">For a day package, use the same date for both.</p>
+            )}
           </div>
           <div className="space-y-2">
             <Label>Source</Label>
@@ -399,6 +409,8 @@ export default function NewBookingPage() {
 
           {!checkIn || !checkOut ? (
             <p className="text-sm text-muted">Select dates to see available rooms</p>
+          ) : datesInverted ? (
+            <p className="text-sm text-danger">Fix the dates to see available rooms</p>
           ) : availableRooms?.length ? (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
               {availableRooms.map((room) => (

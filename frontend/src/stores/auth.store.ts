@@ -26,6 +26,15 @@ export const useAuthStore = create<AuthState>((set) => ({
   logout: () => {
     localStorage.removeItem('accessToken');
     localStorage.removeItem('refreshToken');
+    // Unsaved drafts can hold a caller's name and phone. They belong to this
+    // person's session, not to the next person who signs in on this computer.
+    try {
+      Object.keys(localStorage)
+        .filter((key) => key.includes('-draft'))
+        .forEach((key) => localStorage.removeItem(key));
+    } catch {
+      /* storage unavailable */
+    }
     set({ user: null, accessToken: null, refreshToken: null, isAuthenticated: false });
   },
 

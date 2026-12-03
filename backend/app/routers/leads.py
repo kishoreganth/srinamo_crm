@@ -17,6 +17,7 @@ from app.services.commission import accrue_commission
 from app.services.inventory import allocate_room
 from app.services.outbox import dispatch_after_commit, enqueue_message, guest_can_message
 from app.services.phone import normalize_phone
+from app.validation import Adults, Children, NonNegativeMoney, Participants, RequiredText, parse_datetime
 
 router = APIRouter(prefix="/api/leads", tags=["Leads"], dependencies=[Depends(require_admin)])
 
@@ -29,13 +30,13 @@ FOLLOW_UPS = {"overdue", "today", "week", "none"}
 
 
 class LeadBody(BaseModel):
-    name: str
-    phone: str
+    name: RequiredText
+    phone: RequiredText
     email: Optional[str] = None
     source: str = "PHONE"
     occasion: str = "STAY"
     stage: Optional[str] = None
-    expectedValue: Optional[float] = None
+    expectedValue: Optional[NonNegativeMoney] = None
     lostReason: Optional[str] = None
     nextFollowUpAt: Optional[str] = None
     ownerUserId: Optional[str] = None
@@ -47,15 +48,15 @@ class ConvertBookingBody(BaseModel):
     roomId: str
     checkIn: str
     checkOut: str
-    adults: int = 1
-    children: int = 0
+    adults: Adults = 1
+    children: Children = 0
 
 
 class ConvertEventBody(BaseModel):
     eventDate: str
     venue: str = "LAWN"
-    pax: int = 50
-    quotedAmount: Optional[float] = None
+    pax: Participants = 50
+    quotedAmount: Optional[NonNegativeMoney] = None
     exclusiveBuyout: bool = False
     notes: Optional[str] = None
 
@@ -217,8 +218,11 @@ async def _count(db: AsyncSession, conds: list) -> int:
 
 
 def _apply(lead: Lead, body: LeadBody):
+    phone = normalize_phone(body.phone)
+    if len(phone) < 10:
+        raise HTTPException(400, "Enter a valid phone number")
     lead.name = body.name
-    lead.phone = normalize_phone(body.phone)
+    lead.phone = phone
     lead.email = body.email
     lead.source = body.source
     lead.occasion = body.occasion
@@ -226,7 +230,7 @@ def _apply(lead: Lead, body: LeadBody):
         lead.stage = body.stage
     lead.expectedValue = Decimal(str(body.expectedValue)) if body.expectedValue is not None else None
     lead.lostReason = body.lostReason
-    lead.nextFollowUpAt = datetime.fromisoformat(body.nextFollowUpAt) if body.nextFollowUpAt else None
+    lead.nextFollowUpAt = parse_datetime(body.nextFollowUpAt, "Next follow-up") if body.nextFollowUpAt else None
     lead.ownerUserId = body.ownerUserId
     lead.partnerId = body.partnerId
     lead.notes = body.notes
@@ -434,7 +438,7 @@ async def log_call(id: str, body: LogCallBody, user=Depends(get_current_user), d
     if body.stage:
         lead.stage = body.stage
     if body.nextFollowUpAt:
-        lead.nextFollowUpAt = datetime.fromisoformat(body.nextFollowUpAt)
+        lead.nextFollowUpAt = parse_datetime(body.nextFollowUpAt, "Next follow-up")
     if body.notes:
         lead.notes = (lead.notes or "") + f"\n[{datetime.utcnow().isoformat(timespec='minutes')}] {body.notes}"
     await db.commit()
@@ -477,9 +481,13 @@ async def convert_booking(id: str, body: ConvertBookingBody, user=Depends(get_cu
         db.add(guest)
         await db.flush()
 
-    ci = datetime.fromisoformat(body.checkIn)
-    co = datetime.fromisoformat(body.checkOut)
+    ci = parse_datetime(body.checkIn, "Check-in")
+    co = parse_datetime(body.checkOut, "Check-out")
+    if body.adults + body.children < 1:
+        raise HTTPException(400, "Enter at least one person")
     room = await allocate_room(db, body.roomId, ci, co)
+    from app.services.inventory import beds_in_rooms, check_capacity
+    check_capacity(body.adults + body.children, beds_in_rooms([room]), 0)
     total = await _calculate_price(db, room.roomTypeId, ci, co)
     code = await _generate_booking_code(db)
     booking = Booking(
@@ -522,7 +530,7 @@ async def convert_event(id: str, body: ConvertEventBody, user=Depends(get_curren
         raise HTTPException(404, "Lead not found")
     event = EventDeal(
         type=lead.occasion or LeadOccasion.WEDDING,
-        eventDate=datetime.fromisoformat(body.eventDate),
+        eventDate=parse_datetime(body.eventDate, "Event date"),
         venue=body.venue,
         pax=body.pax,
         status="QUOTED",

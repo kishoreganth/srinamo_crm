@@ -33,6 +33,14 @@ class UpdateUserRequest(BaseModel):
 router = APIRouter(prefix="/api/users", tags=["Users"])
 
 
+async def _other_active_admins(db: AsyncSession, exclude_id: str) -> int:
+    from sqlalchemy import func, select
+    q = await db.execute(
+        select(func.count()).select_from(User).where(User.role == "ADMIN", User.isActive == True, User.id != exclude_id)
+    )
+    return int(q.scalar() or 0)
+
+
 @router.post("", dependencies=[Depends(require_admin)])
 async def create_user(body: CreateUserRequest, db: AsyncSession = Depends(get_db)):
     existing = await db.execute(select(User).where(User.email == body.email))
@@ -69,6 +77,10 @@ async def update_user(id: str, body: UpdateUserRequest, db: AsyncSession = Depen
     user = await db.get(User, id)
     if not user:
         raise HTTPException(404, "User not found")
+    current_role = user.role.value if hasattr(user.role, "value") else user.role
+    new_role = body.role.value if hasattr(body.role, "value") else body.role
+    if body.role and current_role == "ADMIN" and new_role != "ADMIN" and await _other_active_admins(db, user.id) == 0:
+        raise HTTPException(400, "This is the last active admin. Make someone else an admin first.")
     if body.name:
         user.name = body.name
     if body.email:
@@ -87,6 +99,11 @@ async def deactivate_user(id: str, user=Depends(require_admin), db: AsyncSession
     target = await db.get(User, id)
     if not target:
         raise HTTPException(404, "User not found")
+    if target.id == user.id:
+        raise HTTPException(400, "You cannot deactivate your own account")
+    target_role = target.role.value if hasattr(target.role, "value") else target.role
+    if target_role == "ADMIN" and await _other_active_admins(db, target.id) == 0:
+        raise HTTPException(400, "This is the last active admin. Make someone else an admin first.")
     target.isActive = False
     from app.services.audit import record_audit
     await record_audit(db, user_id=getattr(user, "id", None), action="DEACTIVATE", entity="User", entity_id=target.id, detail=target.email)

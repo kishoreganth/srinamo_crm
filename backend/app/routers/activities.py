@@ -8,7 +8,9 @@ from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from app.database import get_db
-from app.models import Activity, ActivityBooking, Guest, FolioItem
+from app.models import Activity, ActivityBooking, Booking, Guest, FolioItem
+from app.services.folio import sync_booking_total
+from app.validation import NonNegativeMoney, Participants, RequiredText, parse_datetime
 from app.dependencies import get_current_user, require_admin
 from app.serialize import row_to_dict
 
@@ -20,10 +22,10 @@ class ActivityBookingStatusEnum(str, Enum):
 
 
 class CreateActivityRequest(BaseModel):
-    name: str
+    name: RequiredText
     description: Optional[str] = None
-    price: float
-    maxParticipants: int
+    price: NonNegativeMoney
+    maxParticipants: Participants
     duration: Optional[str] = None
     isActive: bool = True
 
@@ -33,7 +35,7 @@ class BookActivityRequest(BaseModel):
     guestId: str
     bookingId: Optional[str] = None
     scheduledDate: str
-    participants: int = 1
+    participants: Participants = 1
     notes: Optional[str] = None
 
 
@@ -90,7 +92,17 @@ async def book_activity(body: BookActivityRequest, user=Depends(get_current_user
     if not guest:
         raise HTTPException(404, "Guest not found")
 
-    scheduled = datetime.fromisoformat(body.scheduledDate)
+    if body.bookingId:
+        stay = await db.get(Booking, body.bookingId)
+        if not stay:
+            raise HTTPException(404, "Booking not found")
+        stay_status = stay.status.value if hasattr(stay.status, "value") else stay.status
+        if stay_status not in ("CONFIRMED", "CHECKED_IN"):
+            raise HTTPException(400, "Activities can only be added to a confirmed or checked-in booking")
+        if stay.guestId != body.guestId:
+            raise HTTPException(400, "That booking belongs to a different guest")
+
+    scheduled = parse_datetime(body.scheduledDate, "Date")
     start_of_day = scheduled.replace(hour=0, minute=0, second=0, microsecond=0)
     end_of_day = scheduled.replace(hour=23, minute=59, second=59, microsecond=999999)
 
@@ -129,6 +141,7 @@ async def book_activity(body: BookActivityRequest, user=Depends(get_current_user
             quantity=1,
         )
         db.add(folio)
+        await sync_booking_total(db, body.bookingId)
         await db.commit()
 
     return row_to_dict(ab, rels={"activity", "guest"})

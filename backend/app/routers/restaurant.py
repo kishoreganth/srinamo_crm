@@ -8,6 +8,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from app.database import get_db
 from app.models import MenuItem, FoodOrder, FoodOrderItem, FolioItem
+from app.services.folio import sync_booking_total
+from app.validation import PositiveMoney, Quantity, RequiredText
+from pydantic import Field
 from app.dependencies import get_current_user, require_admin
 from app.serialize import row_to_dict
 
@@ -27,10 +30,10 @@ class OrderStatus(str, Enum):
 
 
 class CreateMenuItemRequest(BaseModel):
-    name: str
-    category: str
+    name: RequiredText
+    category: RequiredText
     description: Optional[str] = None
-    price: float
+    price: PositiveMoney
     isVeg: bool
     isAvailable: bool = True
     sortOrder: int = 0
@@ -38,7 +41,7 @@ class CreateMenuItemRequest(BaseModel):
 
 class OrderItemRequest(BaseModel):
     menuItemId: str
-    quantity: int
+    quantity: Quantity
     notes: Optional[str] = None
 
 
@@ -46,7 +49,7 @@ class CreateOrderRequest(BaseModel):
     bookingId: Optional[str] = None
     guestId: Optional[str] = None
     orderType: OrderType
-    items: list[OrderItemRequest]
+    items: list[OrderItemRequest] = Field(min_length=1)
     notes: Optional[str] = None
 
 
@@ -140,6 +143,7 @@ async def create_order(body: CreateOrderRequest, user=Depends(get_current_user),
             quantity=1,
         )
         db.add(folio)
+        await sync_booking_total(db, body.bookingId)
         await db.commit()
 
     full = await db.execute(
@@ -167,7 +171,7 @@ async def get_kitchen_orders(user=Depends(get_current_user), db: AsyncSession = 
     result = await db.execute(
         select(FoodOrder)
         .options(selectinload(FoodOrder.items).selectinload(FoodOrderItem.menuItem), selectinload(FoodOrder.booking))
-        .where(FoodOrder.status.in_(["PENDING", "PREPARING"]))
+        .where(FoodOrder.status.in_(["PENDING", "PREPARING", "READY"]))
         .order_by(FoodOrder.createdAt.asc())
     )
     return [row_to_dict(o, rels={"items", "booking"}) for o in result.scalars().all()]

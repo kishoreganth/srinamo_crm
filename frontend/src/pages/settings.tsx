@@ -25,6 +25,7 @@ import PageHeader from '@/components/layout/page-header';
 import type { RoomType, MenuItem, Activity, Amenity } from '@/types';
 import { useAmenities, useDisableAmenity, useSaveAmenity } from '@/hooks/useAmenities';
 import { usePackages } from '@/hooks/usePackages';
+import { errorMessage } from '@/lib/errors';
 
 function RoomTypesTab() {
   const { data: roomTypes, isLoading } = useRoomTypes();
@@ -61,12 +62,12 @@ function RoomTypesTab() {
     if (editing) {
       updateMutation.mutate({ id: editing.id, ...payload }, {
         onSuccess: () => { toast.success('Room type updated'); setShowForm(false); },
-        onError: () => toast.error('Failed to update'),
+        onError: (err) => toast.error(errorMessage(err, 'Failed to update')),
       });
     } else {
       createMutation.mutate(payload, {
         onSuccess: () => { toast.success('Room type created'); setShowForm(false); },
-        onError: () => toast.error('Failed to create'),
+        onError: (err) => toast.error(errorMessage(err, 'Failed to create')),
       });
     }
   };
@@ -170,12 +171,12 @@ function MenuItemsTab() {
     if (editing) {
       updateMutation.mutate({ id: editing.id, ...payload }, {
         onSuccess: () => { toast.success('Menu item updated'); setShowForm(false); },
-        onError: () => toast.error('Failed to update'),
+        onError: (err) => toast.error(errorMessage(err, 'Failed to update')),
       });
     } else {
       createMutation.mutate(payload, {
         onSuccess: () => { toast.success('Menu item created'); setShowForm(false); },
-        onError: () => toast.error('Failed to create'),
+        onError: (err) => toast.error(errorMessage(err, 'Failed to create')),
       });
     }
   };
@@ -297,12 +298,12 @@ function ActivitiesTab() {
     if (editing) {
       updateMutation.mutate({ id: editing.id, ...payload }, {
         onSuccess: () => { toast.success('Activity updated'); setShowForm(false); },
-        onError: () => toast.error('Failed to update'),
+        onError: (err) => toast.error(errorMessage(err, 'Failed to update')),
       });
     } else {
       createMutation.mutate(payload, {
         onSuccess: () => { toast.success('Activity created'); setShowForm(false); },
-        onError: () => toast.error('Failed to create'),
+        onError: (err) => toast.error(errorMessage(err, 'Failed to create')),
       });
     }
   };
@@ -393,8 +394,8 @@ function StaffTab() {
     try {
       const res = await api.get<StaffUser[]>('/users');
       setUsers(res.data);
-    } catch {
-      toast.error('Could not load staff');
+    } catch (err) {
+      toast.error(errorMessage(err, 'Could not load staff'));
     } finally {
       setLoading(false);
     }
@@ -411,9 +412,9 @@ function StaffTab() {
       setOpen(false);
       setForm({ name: '', email: '', password: '', role: 'RECEPTIONIST' });
       await load();
-    } catch {
+    } catch (err) {
       setCreateFailed(true);
-      toast.error('Could not create the account');
+      toast.error(errorMessage(err, 'Could not create the account'));
     } finally {
       setCreating(false);
     }
@@ -424,8 +425,8 @@ function StaffTab() {
       await api.patch(`/users/${id}/deactivate`);
       toast.success('Account deactivated');
       await load();
-    } catch {
-      toast.error('Could not deactivate');
+    } catch (err) {
+      toast.error(errorMessage(err, 'Could not deactivate'));
     }
   };
 
@@ -512,9 +513,9 @@ function WhatsAppTab() {
         setTestFailed(true);
         toast.error(data.error || `Failed (${data.status ?? 'no n8n'})`);
       }
-    } catch {
+    } catch (err) {
       setTestFailed(true);
-      toast.error('Test send failed — is n8n running?');
+      toast.error(errorMessage(err, 'Test send failed — is n8n running?'));
     } finally {
       setBusy(false);
     }
@@ -586,9 +587,9 @@ function ResortInfoTab() {
         email: row.email || '',
       });
       toast.success('Resort info saved');
-    } catch {
+    } catch (err) {
       setSaveFailed(true);
-      toast.error('Could not save resort info');
+      toast.error(errorMessage(err, 'Could not save resort info'));
     } finally {
       setSaving(false);
     }
@@ -696,7 +697,7 @@ function AmenitiesTab() {
       included: form.included,
     }, {
       onSuccess: () => { toast.success(editing ? 'Amenity updated' : 'Amenity added'); setOpen(false); },
-      onError: () => toast.error('Could not save amenity'),
+      onError: (err) => toast.error(errorMessage(err, 'Could not save amenity')),
     });
   };
 

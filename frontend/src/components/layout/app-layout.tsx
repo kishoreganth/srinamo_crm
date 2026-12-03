@@ -113,9 +113,16 @@ export default function AppLayout() {
     };
   }, []);
 
-  const effectivePath = (user?.role !== 'ADMIN' && adminOnlyRoutes.includes(currentPath))
-    ? '/dashboard'
-    : currentPath;
+  const blocked = user?.role !== 'ADMIN' && adminOnlyRoutes.includes(currentPath);
+  const knownNonAdmin = Boolean(user) && blocked;
+  useEffect(() => {
+    // Keep the address bar honest: a receptionist sent to an admin page sees the dashboard at /dashboard.
+    if (knownNonAdmin) {
+      window.history.replaceState(null, '', '/dashboard');
+      setCurrentPath('/dashboard');
+    }
+  }, [knownNonAdmin]);
+  const effectivePath = blocked ? '/dashboard' : currentPath;
 
   const { component: PageComponent, title } = resolveRoute(effectivePath);
 

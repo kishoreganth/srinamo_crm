@@ -10,10 +10,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from app.database import get_db
 from app.models import Booking, FolioItem, Payment, Invoice, Guest, Room
-from app.dependencies import get_current_user
+from app.dependencies import get_current_user, require_admin
 from app.serialize import row_to_dict
 from app.services.audit import record_audit
-from app.services.folio import folio_total, gst_for_items, line_total, net_paid
+from app.config import get_settings
+from app.services.folio import balance_due, folio_total, gst_for_items, line_total, net_paid, sync_booking_total
+from app.validation import PositiveMoney, Quantity, RequiredText
 from app.services.invoice_pdf import INVOICE_DIR, write_invoice_pdf
 
 
@@ -26,15 +28,15 @@ class PaymentMethod(str, Enum):
 
 
 class CreateFolioItemRequest(BaseModel):
-    description: str
-    category: str
-    amount: float
-    quantity: int = 1
+    description: RequiredText
+    category: RequiredText
+    amount: PositiveMoney
+    quantity: Quantity = 1
 
 
 class CreatePaymentRequest(BaseModel):
     bookingId: str
-    amount: float
+    amount: PositiveMoney
     method: PaymentMethod
     paymentType: Optional[str] = None
     transactionId: Optional[str] = None
@@ -48,7 +50,7 @@ class CreateInvoiceRequest(BaseModel):
 
 class RefundRequest(BaseModel):
     bookingId: str
-    amount: float
+    amount: PositiveMoney
     method: PaymentMethod
     notes: Optional[str] = None
 
@@ -81,9 +83,9 @@ async def add_folio_item(bookingId: str, body: CreateFolioItemRequest, user=Depe
     booking = await db.get(Booking, bookingId)
     if not booking:
         raise HTTPException(404, "Booking not found")
-    item = FolioItem(bookingId=bookingId, description=body.description, category=body.category, amount=body.amount, quantity=body.quantity)
+    item = FolioItem(bookingId=bookingId, description=body.description, category=body.category.upper(), amount=body.amount, quantity=body.quantity)
     db.add(item)
-    booking.totalAmount = Decimal(str(booking.totalAmount or 0)) + line_total(body.amount, body.quantity)
+    await sync_booking_total(db, bookingId)
     await db.commit()
     await db.refresh(item)
     return row_to_dict(item, rels=set())
@@ -106,12 +108,18 @@ async def record_payment(body: CreatePaymentRequest, user=Depends(get_current_us
     booking = await db.get(Booking, body.bookingId)
     if not booking:
         raise HTTPException(404, "Booking not found")
+    payment_type = (body.paymentType or "PARTIAL").upper()
+    due = await balance_due(db, body.bookingId)
+    if payment_type != "ADVANCE" and Decimal(str(body.amount)) > due:
+        if due <= 0:
+            raise HTTPException(400, "Nothing is due on this booking")
+        raise HTTPException(400, f"Payment is more than the balance due (₹{due:,.2f})")
     payment = Payment(
         bookingId=body.bookingId,
         amount=body.amount,
         method=body.method,
         status="COMPLETED",
-        paymentType=body.paymentType or "PARTIAL",
+        paymentType=payment_type,
         transactionId=body.transactionId,
         paidAt=datetime.now(),
         notes=body.notes,
@@ -136,7 +144,7 @@ async def record_payment(body: CreatePaymentRequest, user=Depends(get_current_us
 
 
 @router.post("/refunds")
-async def record_refund(body: RefundRequest, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def record_refund(body: RefundRequest, user=Depends(require_admin), db: AsyncSession = Depends(get_db)):
     if body.amount <= 0:
         raise HTTPException(400, "Refund amount must be greater than zero")
     booking = await db.get(Booking, body.bookingId)
@@ -199,7 +207,11 @@ async def generate_invoice(bookingId: str, body: CreateInvoiceRequest, user=Depe
     if not booking:
         raise HTTPException(404, "Booking not found")
 
+    if body.isGstInvoice and not float(get_settings().GST_TOTAL_PERCENT or 0):
+        raise HTTPException(400, "GST rate is not set. Set GST_TOTAL_PERCENT before issuing a GST invoice.")
     subtotal, cgst, sgst = gst_for_items(booking.folioItems, body.isGstInvoice)
+    if subtotal <= 0:
+        raise HTTPException(400, "Nothing to invoice: the folio total is zero or less")
     total_amount = subtotal + cgst + sgst
 
     await db.execute(text("SELECT pg_advisory_xact_lock(842016)"))

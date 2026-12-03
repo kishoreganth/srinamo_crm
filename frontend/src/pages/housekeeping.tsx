@@ -20,10 +20,11 @@ import { toast } from 'sonner';
 import PageHeader from '@/components/layout/page-header';
 import { ErrorState } from '@/components/layout/empty-state';
 import type { Room, TaskType } from '@/types';
+import { errorMessage } from '@/lib/errors';
 
 const taskSchema = z.object({
-  roomId: z.string().min(1, 'Room required'),
-  taskType: z.string().min(1),
+  roomId: z.string({ required_error: 'Choose a room' }).min(1, 'Choose a room'),
+  taskType: z.string({ required_error: 'Choose a task type' }).min(1, 'Choose a task type'),
   notes: z.string().optional(),
 });
 
@@ -54,8 +55,8 @@ export default function HousekeepingPage() {
       setShowDialog(false);
       form.reset();
       toast.success('Task created');
-    } catch {
-      toast.error('Failed to create task');
+    } catch (err) {
+      toast.error(errorMessage(err, 'Failed to create task'));
     }
   };
 
@@ -65,8 +66,8 @@ export default function HousekeepingPage() {
       setFlashId(id);
       window.setTimeout(() => setFlashId((cur) => (cur === id ? '' : cur)), 400);
       toast.success('Task updated');
-    } catch {
-      toast.error('Failed to update task');
+    } catch (err) {
+      toast.error(errorMessage(err, 'Failed to update task'));
     }
   };
 
@@ -177,7 +178,7 @@ export default function HousekeepingPage() {
           <form onSubmit={form.handleSubmit(handleCreate)} className="space-y-4">
             <div className="space-y-1">
               <Label>Room</Label>
-              <Select onValueChange={(v) => form.setValue('roomId', v)}>
+              <Select onValueChange={(v) => form.setValue('roomId', v, { shouldValidate: true })}>
                 <SelectTrigger><SelectValue placeholder="Select room" /></SelectTrigger>
                 <SelectContent>
                   {rooms?.map((r) => (
@@ -185,10 +186,11 @@ export default function HousekeepingPage() {
                   ))}
                 </SelectContent>
               </Select>
+              {form.formState.errors.roomId && <p className="text-xs text-danger">{String(form.formState.errors.roomId.message)}</p>}
             </div>
             <div className="space-y-1">
               <Label>Type</Label>
-              <Select onValueChange={(v) => form.setValue('taskType', v)}>
+              <Select onValueChange={(v) => form.setValue('taskType', v, { shouldValidate: true })}>
                 <SelectTrigger><SelectValue placeholder="Type" /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="CLEANING">Cleaning</SelectItem>
@@ -196,6 +198,7 @@ export default function HousekeepingPage() {
                   <SelectItem value="INSPECTION">Inspection</SelectItem>
                 </SelectContent>
               </Select>
+              {form.formState.errors.taskType && <p className="text-xs text-danger">{String(form.formState.errors.taskType.message)}</p>}
             </div>
             <div className="space-y-1">
               <Label>Notes</Label>

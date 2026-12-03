@@ -18,8 +18,16 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-export function folioLineTotal(amount: number, quantity?: number): number {
-  const qty = quantity && quantity > 0 ? quantity : 1;
+/** WALK_IN -> "Walk in", LAWN -> "Lawn". For showing stored codes to people. */
+export function enumLabel(code?: string | null): string {
+  if (!code) return '';
+  const text = code.replace(/_/g, ' ').toLowerCase();
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+// Same rule as backend services/folio.py line_total: no quantity is one unit, 0 is zero.
+export function folioLineTotal(amount: number, quantity?: number | null): number {
+  const qty = quantity === undefined || quantity === null ? 1 : Math.max(quantity, 0);
   return amount * qty;
 }
 

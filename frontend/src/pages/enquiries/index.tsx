@@ -58,11 +58,11 @@ export default function EnquiriesPage() {
             aria-label="Search enquiries"
             onChange={(e) => { setQ(e.target.value); setPage(1); }}
           />
-          <select aria-label="Status" className="rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
+          <select aria-label="Status" className="min-w-[9.5rem] rounded-md border border-line bg-surface py-2 pl-3 pr-8 text-sm text-ink" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
             <option value="ALL">All statuses</option>
             {ENQUIRY_STATUSES.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select>
-          <select aria-label="Source" className="rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink" value={source} onChange={(e) => { setSource(e.target.value); setPage(1); }}>
+          <select aria-label="Source" className="min-w-[9.5rem] rounded-md border border-line bg-surface py-2 pl-3 pr-8 text-sm text-ink" value={source} onChange={(e) => { setSource(e.target.value); setPage(1); }}>
             <option value="ALL">All sources</option>
             {ENQUIRY_SOURCES.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select>

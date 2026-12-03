@@ -244,7 +244,15 @@ async def get_guest(id: str, user=Depends(get_current_user), db: AsyncSession = 
     guest = await db.get(Guest, id)
     if not guest or guest.deletedAt:
         raise HTTPException(404, "Guest not found")
-    return row_to_dict(guest)
+    data = row_to_dict(guest)
+    last = await db.execute(
+        select(func.max(Booking.checkOut)).where(
+            Booking.guestId == id, Booking.status == "CHECKED_OUT", Booking.deletedAt.is_(None)
+        )
+    )
+    last_visit = last.scalar()
+    data["lastVisit"] = last_visit.isoformat() if last_visit else None
+    return data
 
 
 @router.get("/{id}/history")

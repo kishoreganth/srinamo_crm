@@ -39,16 +39,22 @@ async def get_available_rooms(
     user=Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    from datetime import datetime
-    ci = datetime.fromisoformat(checkIn)
-    co = datetime.fromisoformat(checkOut)
+    from app.validation import parse_datetime, today_ist
+    ci = parse_datetime(checkIn, "Check-in")
+    co = parse_datetime(checkOut, "Check-out")
+    if ci >= co:
+        raise HTTPException(400, "Check-out must be after check-in")
 
     from app.services.inventory import blocked_room_ids
     booked_ids = list(await blocked_room_ids(db, ci, co))
 
-    stmt = select(Room).options(selectinload(Room.roomType)).where(
-        Room.status.in_(["AVAILABLE", "INSPECTED"]),
-    )
+    # Room.status is the room's state right now (occupied, cleaning, ...). It
+    # only decides availability for a stay that starts today. Future dates are
+    # decided by bookings and inventory blocks; MAINTENANCE always excludes.
+    if ci.date() <= today_ist():
+        stmt = select(Room).options(selectinload(Room.roomType)).where(Room.status.in_(["AVAILABLE", "INSPECTED"]))
+    else:
+        stmt = select(Room).options(selectinload(Room.roomType)).where(Room.status != "MAINTENANCE")
     if booked_ids:
         stmt = stmt.where(Room.id.not_in(booked_ids))
     if roomTypeId:

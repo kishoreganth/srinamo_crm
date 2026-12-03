@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { Fragment, useState, useMemo } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -12,6 +12,7 @@ import { useCreateBlock } from '@/hooks/useCrm';
 import { toast } from 'sonner';
 import PageHeader from '@/components/layout/page-header';
 import { ErrorState } from '@/components/layout/empty-state';
+import { errorMessage } from '@/lib/errors';
 
 interface CalendarBooking extends Booking {
   startCol: number;
@@ -113,7 +114,7 @@ export default function CalendarPage() {
           <Button size="sm" variant="outline" onClick={() => {
             const start = new Date().toISOString();
             const end = new Date(Date.now() + 15 * 60 * 1000).toISOString();
-            createBlock.mutate({ start, end, holdMinutes: 15, source: 'HOLD' }, { onSuccess: () => toast.success('15-minute hold placed'), onError: () => toast.error('Hold failed') });
+            createBlock.mutate({ start, end, holdMinutes: 15, source: 'HOLD' }, { onSuccess: () => toast.success('15-minute hold placed'), onError: (err) => toast.error(errorMessage(err, 'Hold failed')) });
           }}>Hold 15 min</Button>
           <Button size="sm" variant="outline" onClick={goToday}>Today</Button>
         </div>
@@ -139,7 +140,7 @@ export default function CalendarPage() {
             ))}
 
             {Object.entries(roomsByType).map(([typeName, typeRooms]) => (
-              <>
+              <Fragment key={typeName}>
                 <div
                   key={`header-${typeName}`}
                   className="sticky left-0 z-10 bg-background/70 border-b border-r px-2 py-1 text-xs font-semibold text-ink"
@@ -196,7 +197,7 @@ export default function CalendarPage() {
                     </div>
                   </div>
                 ))}
-              </>
+              </Fragment>
             ))}
           </div>
         </div>

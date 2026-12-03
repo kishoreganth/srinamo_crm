@@ -24,6 +24,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import api from '@/lib/api';
 import type { Booking } from '@/types';
 import { ConfirmDialog } from '@/components/motion/confirm-dialog';
+import { errorMessage, sendResultToast } from '@/lib/errors';
 
 interface Props {
   guestId: string;
@@ -83,20 +84,20 @@ export default function GuestDetailPage({ guestId }: Props) {
   const handleEditSubmit = () => {
     updateGuest.mutate({ id: guestId, ...editForm, idType: asIdType(editForm.idType) }, {
       onSuccess: () => { toast.success('Guest updated'); setShowEdit(false); },
-      onError: () => toast.error('Failed to update'),
+      onError: (err) => toast.error(errorMessage(err, 'Failed to update')),
     });
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 p-4 sm:p-6">
       <div className="flex items-center justify-between">
         <Button variant="ghost" onClick={() => navigate('/guests')} className="gap-2">
           <ArrowLeft className="h-4 w-4" />
           Back to Guests
         </Button>
         <div className="flex gap-2">
-          <Button variant="outline" size="sm" disabled={!guest.phone || guest.whatsappConsent === false} onClick={() => sendAction.mutate({ path: `/actions/guests/${guestId}/review` }, { onSuccess: () => toast.success('Review ask queued'), onError: () => toast.error('Send failed') })}>Ask review</Button>
-          <Button variant="outline" size="sm" disabled={!guest.phone || guest.whatsappConsent === false} onClick={() => sendAction.mutate({ path: `/actions/guests/${guestId}/winback` }, { onSuccess: () => toast.success('Win-back queued'), onError: () => toast.error('Send failed') })}>Win-back</Button>
+          <Button variant="outline" size="sm" disabled={!guest.phone || guest.whatsappConsent === false} onClick={() => sendAction.mutate({ path: `/actions/guests/${guestId}/review` }, { onSuccess: (result: { message?: { status?: string } }) => sendResultToast(result, 'Review ask', toast), onError: (err) => toast.error(errorMessage(err, 'Send failed')) })}>Ask review</Button>
+          <Button variant="outline" size="sm" disabled={!guest.phone || guest.whatsappConsent === false} onClick={() => sendAction.mutate({ path: `/actions/guests/${guestId}/winback` }, { onSuccess: (result: { message?: { status?: string } }) => sendResultToast(result, 'Win-back', toast), onError: (err) => toast.error(errorMessage(err, 'Send failed')) })}>Win-back</Button>
           <Button variant="outline" size="sm" onClick={openEditDialog}>
             <Pencil className="h-4 w-4 mr-1" /> Edit Guest
           </Button>
@@ -137,8 +138,8 @@ export default function GuestDetailPage({ guestId }: Props) {
                   await api.delete(`/guests/${guest.id}`);
                   toast.success('Guest erased');
                   navigate('/guests');
-                } catch {
-                  toast.error('Could not erase the guest');
+                } catch (err) {
+                  toast.error(errorMessage(err, 'Could not erase the guest'));
                   setErasing(false);
                 }
               }}

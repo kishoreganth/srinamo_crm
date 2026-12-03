@@ -15,6 +15,7 @@ import PageHeader from '@/components/layout/page-header';
 import { ErrorState } from '@/components/layout/empty-state';
 import { AsyncButton } from '@/components/motion/async-button';
 import type { MenuItem, FoodOrderType } from '@/types';
+import { errorMessage } from '@/lib/errors';
 
 interface CartItem {
   menuItem: MenuItem;
@@ -61,8 +62,8 @@ export default function RestaurantPage() {
       });
       setCart([]);
       toast.success('Order placed successfully');
-    } catch {
-      toast.error('Failed to place order');
+    } catch (err) {
+      toast.error(errorMessage(err, 'Failed to place order'));
     }
   };
 
@@ -118,6 +119,7 @@ export default function RestaurantPage() {
                   </div>
                   <div className="motion-swap-b motion-swap-hide">
                     <h4 className="text-base font-semibold leading-tight text-ink">{item.name}</h4>
+                    <p className="text-sm font-semibold text-ink">{formatCurrency(item.price)}</p>
                   </div>
                 </div>
               </Card>
@@ -152,11 +154,15 @@ export default function RestaurantPage() {
                 <Select value={selectedBookingId} onValueChange={setSelectedBookingId}>
                   <SelectTrigger><SelectValue placeholder="Select Room/Booking" /></SelectTrigger>
                   <SelectContent>
-                    {bookingsData?.data?.map((b) => (
-                      <SelectItem key={b.id} value={b.id}>
-                        Room {b.room?.roomNumber} - {b.guest?.firstName} {b.guest?.lastName}
-                      </SelectItem>
-                    ))}
+                    {bookingsData?.data?.length ? (
+                      bookingsData.data.map((b) => (
+                        <SelectItem key={b.id} value={b.id}>
+                          Room {b.room?.roomNumber} - {b.guest?.firstName} {b.guest?.lastName}
+                        </SelectItem>
+                      ))
+                    ) : (
+                      <p className="px-3 py-2 text-sm text-muted">No checked-in guests. Room service needs a checked-in booking.</p>
+                    )}
                   </SelectContent>
                 </Select>
               )}

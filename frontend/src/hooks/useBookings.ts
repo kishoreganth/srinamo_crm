@@ -72,9 +72,14 @@ export function useUpdateBookingStatus() {
       const res = await api.patch(`/bookings/${id}/status`, body);
       return res.data;
     },
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
       qc.invalidateQueries({ queryKey: ['bookings'] });
       qc.invalidateQueries({ queryKey: ['rooms'] });
+      // Check-in and check-out queue WhatsApp messages and can reprice the folio.
+      qc.invalidateQueries({ queryKey: ['messages'] });
+      qc.invalidateQueries({ queryKey: ['billing', 'folio', variables.id] });
+      qc.invalidateQueries({ queryKey: ['billing', 'summary', variables.id] });
+      qc.invalidateQueries({ queryKey: ['housekeeping'] });
     },
   });
 }

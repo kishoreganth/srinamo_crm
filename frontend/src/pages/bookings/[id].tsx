@@ -14,7 +14,7 @@ import { Badge } from '@/components/ui/badge';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from '@/components/ui/table';
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Separator } from '@/components/ui/separator';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
@@ -27,6 +27,7 @@ import { useAuthStore } from '@/stores/auth.store';
 import { AsyncButton } from '@/components/motion/async-button';
 import { ConfirmDialog } from '@/components/motion/confirm-dialog';
 import { CountUp } from '@/components/motion/count-up';
+import { errorMessage, sendResultToast } from '@/lib/errors';
 
 interface Props {
   bookingId: string;
@@ -139,18 +140,18 @@ export default function BookingDetailPage({ bookingId }: Props) {
             toast.success('Guest checked in successfully');
             setShowCheckIn(false);
           },
-          onError: () => toast.error('Failed to check in'),
+          onError: (err) => toast.error(errorMessage(err, 'Failed to check in')),
         }
       );
-    } catch {
-      toast.error('Failed to upload documents');
+    } catch (err) {
+      toast.error(errorMessage(err, 'Failed to upload documents'));
     } finally {
       setUploading(false);
     }
   };
 
   const handleCheckOut = () => {
-    if (balance > 0) {
+    if (balance !== 0) {
       setShowCheckoutWarning(true);
     } else {
       performCheckout();
@@ -163,7 +164,7 @@ export default function BookingDetailPage({ bookingId }: Props) {
       { id: bookingId, status: 'CHECKED_OUT' },
       {
         onSuccess: () => toast.success('Guest checked out'),
-        onError: () => toast.error('Failed to check out'),
+        onError: (err) => toast.error(errorMessage(err, 'Failed to check out')),
       }
     );
   };
@@ -187,7 +188,7 @@ export default function BookingDetailPage({ bookingId }: Props) {
         setCancelOpen(false);
         toast.success('Booking cancelled');
       },
-      onError: () => toast.error('Failed to cancel'),
+      onError: (err) => toast.error(errorMessage(err, 'Failed to cancel')),
     });
   };
 
@@ -202,7 +203,7 @@ export default function BookingDetailPage({ bookingId }: Props) {
           setChargeDesc('');
           setChargeAmount('');
         },
-        onError: () => toast.error('Failed to add charge'),
+        onError: (err) => toast.error(errorMessage(err, 'Failed to add charge')),
       }
     );
   };
@@ -218,13 +219,13 @@ export default function BookingDetailPage({ bookingId }: Props) {
           setPaymentAmount('');
           setPaymentRef('');
         },
-        onError: () => toast.error('Failed to record payment'),
+        onError: (err) => toast.error(errorMessage(err, 'Failed to record payment')),
       }
     );
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 p-4 sm:p-6">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
           <Button variant="ghost" size="icon" onClick={() => navigate('/bookings')}>
@@ -273,14 +274,8 @@ export default function BookingDetailPage({ bookingId }: Props) {
             onClick={() => sendAction.mutate(
               { path: `/actions/bookings/${bookingId}/${path}` },
               {
-                onSuccess: (result: { message?: { status?: string } }) => {
-                  const status = result?.message?.status;
-                  if (status === 'SENT') toast.success(`${label} sent`);
-                  else if (status === 'FAILED') toast.error(`${label} failed`);
-                  else if (status === 'SKIPPED') toast.message('Not sent (WhatsApp off or n8n not connected)');
-                  else toast.success(`${label} queued`);
-                },
-                onError: () => toast.error('Could not send that message'),
+                onSuccess: (result: { message?: { status?: string } }) => sendResultToast(result, label, toast),
+                onError: (err) => toast.error(errorMessage(err, 'Could not send that message')),
               },
             )}
           >
@@ -343,8 +338,12 @@ export default function BookingDetailPage({ bookingId }: Props) {
                   : formatDate(booking.checkIn) === formatDate(booking.checkOut)
                     ? 'Day visit'
                     : `${nights} night${nights > 1 ? 's' : ''}`}
-                {' · '}{booking.adults + booking.children} people
-                {booking.children > 0 ? ` · ${booking.adults} paying · ${booking.children} under 5` : ''}
+                {(() => {
+                  const adults = booking.actualAdults ?? booking.adults;
+                  const children = booking.actualChildren ?? booking.children;
+                  const people = adults + children;
+                  return ` · ${people} ${people === 1 ? 'person' : 'people'}${children > 0 ? ` · ${adults} paying · ${children} under 5` : ''}`;
+                })()}
               </p>
               {booking.bookingGuests && booking.bookingGuests.length > 0 && (
                 <p className="text-sm text-muted">Also: {booking.bookingGuests.map((bg) => bg.guestName).join(', ')}</p>
@@ -673,22 +672,32 @@ export default function BookingDetailPage({ bookingId }: Props) {
       </Dialog>
 
       <Dialog open={showCheckoutWarning} onOpenChange={setShowCheckoutWarning}>
-        <DialogContent>
+        <DialogContent withDescription>
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <AlertTriangle className="h-5 w-5 text-warning" />
-              Outstanding Balance
+              {balance > 0 ? 'Outstanding balance' : 'Guest has overpaid'}
             </DialogTitle>
+            <DialogDescription>Check the bill before checking the guest out.</DialogDescription>
           </DialogHeader>
-          <p className="text-sm text-muted">
-            This booking has an outstanding balance of <strong className="text-danger">{formatCurrency(balance)}</strong>.
-          </p>
-          <p className="text-sm text-muted">Would you like to settle the balance or proceed with checkout?</p>
+          {balance > 0 ? (
+            <p className="text-sm text-muted">
+              This booking has an outstanding balance of <strong className="text-danger">{formatCurrency(balance)}</strong>.
+              Settle it now, or check out anyway.
+            </p>
+          ) : (
+            <p className="text-sm text-muted">
+              Payments exceed the charges by <strong className="text-warning">{formatCurrency(-balance)}</strong>.
+              An admin should record a refund, or check out anyway.
+            </p>
+          )}
           <DialogFooter className="gap-2">
             <Button variant="outline" onClick={() => setShowCheckoutWarning(false)}>Cancel</Button>
-            <Button variant="outline" onClick={() => { setShowCheckoutWarning(false); setShowPayment(true); }}>
-              <CreditCard className="h-4 w-4 mr-1" /> Settle Balance
-            </Button>
+            {balance > 0 && (
+              <Button variant="outline" onClick={() => { setShowCheckoutWarning(false); setShowPayment(true); }}>
+                <CreditCard className="h-4 w-4 mr-1" /> Settle Balance
+              </Button>
+            )}
             <Button onClick={performCheckout} disabled={updateStatus.isPending}>
               Proceed Anyway
             </Button>

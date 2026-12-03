@@ -30,7 +30,9 @@ import {
   type LeadList,
 } from '@/hooks/useCrm';
 import type { Lead, LeadStage } from '@/types';
-import { cn, formatCurrency, formatDate, getStatusColor } from '@/lib/utils';
+import { cn, enumLabel, formatCurrency, formatDate, getStatusColor } from '@/lib/utils';
+import { PhoneField } from '@/components/phone-field';
+import { errorMessage } from '@/lib/errors';
 
 const STAGES: LeadStage[] = ['NEW', 'CONTACTED', 'QUOTED', 'HOLD', 'WON', 'LOST'];
 const SOURCES = ['WALK_IN', 'PHONE', 'ONLINE', 'OTA', 'WHATSAPP', 'REFERRAL', 'PARTNER', 'IMPORT'] as const;
@@ -288,14 +290,18 @@ export default function LeadsPage() {
         const added = res.data.data.filter((lead) => !seen.has(lead.id));
         return { ...prev, [stage]: [...(prev[stage] ?? []), ...added] };
       });
-    } catch {
-      toast.error('Could not load more leads');
+    } catch (err) {
+      toast.error(errorMessage(err, 'Could not load more leads'));
     } finally {
       setLoadingMore('');
     }
   };
 
   const saveLead = async () => {
+    if (!form.name.trim() || form.phone.replace(/\D/g, '').length < 10) {
+      toast.error('Enter the lead name and a full phone number');
+      return;
+    }
     try {
       await createLead.mutateAsync({
         name: form.name,
@@ -309,8 +315,8 @@ export default function LeadsPage() {
       });
       toast.success('Lead created');
       setShowNew(false);
-    } catch {
-      toast.error('Could not create lead');
+    } catch (err) {
+      toast.error(errorMessage(err, 'Could not create lead'));
     }
   };
 
@@ -329,7 +335,7 @@ export default function LeadsPage() {
           setBulkLostOpen(false);
           setBulkReason('');
         },
-        onError: () => toast.error('Could not update those leads'),
+        onError: (err) => toast.error(errorMessage(err, 'Could not update those leads')),
       },
     );
   };
@@ -430,8 +436,8 @@ export default function LeadsPage() {
           </div>
           <div className={cn('grid gap-3 sm:grid-cols-2 lg:grid-cols-4', filtersOpen ? 'grid' : 'hidden sm:grid')}>
             <FilterSelect label="Stage" value={filters.stage} onChange={(stage) => setPatch({ stage, preset: '' })} options={STAGES.map((stage) => ({ value: stage, label: STAGE_LABEL[stage] }))} />
-            <FilterSelect label="Source" value={filters.source} onChange={(source) => setPatch({ source, preset: '' })} options={SOURCES.map((source) => ({ value: source, label: source.replaceAll('_', ' ') }))} />
-            <FilterSelect label="Occasion" value={filters.occasion} onChange={(occasion) => setPatch({ occasion, preset: '' })} options={OCCASIONS.map((occasion) => ({ value: occasion, label: occasion }))} />
+            <FilterSelect label="Source" value={filters.source} onChange={(source) => setPatch({ source, preset: '' })} options={SOURCES.map((source) => ({ value: source, label: enumLabel(source) }))} />
+            <FilterSelect label="Occasion" value={filters.occasion} onChange={(occasion) => setPatch({ occasion, preset: '' })} options={OCCASIONS.map((occasion) => ({ value: occasion, label: enumLabel(occasion) }))} />
             <FilterSelect label="Owner" value={filters.ownerUserId} onChange={(ownerUserId) => setPatch({ ownerUserId, preset: '' })} options={(staff ?? []).filter((person) => person.isActive).map((person) => ({ value: person.id, label: person.name }))} />
             <FilterSelect label="Partner" value={filters.partnerId} onChange={(partnerId) => setPatch({ partnerId, preset: '' })} options={(partners ?? []).map((partner) => ({ value: partner.id, label: partner.name }))} />
             <FilterSelect label="Follow-up" value={filters.followUp} onChange={(followUp) => setPatch({ followUp, preset: '' })} options={[
@@ -598,15 +604,15 @@ export default function LeadsPage() {
             <DialogHeader><DialogTitle>New lead</DialogTitle></DialogHeader>
             <div className="space-y-2">
               <Label>Name</Label><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-              <Label>Phone</Label><Input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+              <Label>Phone</Label><PhoneField value={form.phone} onChange={(phone) => setForm({ ...form, phone })} />
               <Label>Email</Label><Input value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
               <Label>Occasion</Label>
               <select className="w-full rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink" value={form.occasion} onChange={(e) => setForm({ ...form, occasion: e.target.value })}>
-                {OCCASIONS.map((occasion) => <option key={occasion}>{occasion}</option>)}
+                {OCCASIONS.map((occasion) => <option key={occasion} value={occasion}>{enumLabel(occasion)}</option>)}
               </select>
               <Label>Source</Label>
               <select className="w-full rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink" value={form.source} onChange={(e) => setForm({ ...form, source: e.target.value })}>
-                {SOURCES.map((source) => <option key={source} value={source}>{source.replaceAll('_', ' ')}</option>)}
+                {SOURCES.map((source) => <option key={source} value={source}>{enumLabel(source)}</option>)}
               </select>
               <Label>Expected value</Label><Input value={form.expectedValue} onChange={(e) => setForm({ ...form, expectedValue: e.target.value })} />
               <Label>Partner</Label>
@@ -629,7 +635,7 @@ export default function LeadsPage() {
             {openLead && (
               <div className="space-y-3 text-sm text-ink">
                 <p>{openLead.phone}{openLead.email ? ` · ${openLead.email}` : ''}</p>
-                <p><Badge className={getStatusColor(openLead.stage)}>{STAGE_LABEL[openLead.stage]}</Badge> <span className="text-muted">{STAGE_HELP[openLead.stage]}</span></p>
+                <div className="flex flex-wrap items-center gap-2"><Badge className={getStatusColor(openLead.stage)}>{STAGE_LABEL[openLead.stage]}</Badge> <span className="text-muted">{STAGE_HELP[openLead.stage]}</span></div>
                 <p className={cn(followState(openLead) === 'overdue' && 'text-danger', followState(openLead) === 'today' && 'text-accent')}>{followText(openLead)}</p>
                 <p>Owner: {ownerName(openLead.ownerUserId)}</p>
                 {openLead.expectedValue != null && <p>{formatCurrency(openLead.expectedValue)}</p>}
@@ -643,14 +649,14 @@ export default function LeadsPage() {
               </div>
             )}
             <DialogFooter className="flex-wrap gap-2">
-              <Button type="button" variant="outline" onClick={() => openLead && action.mutate({ id: openLead.id, action: 'send-quote' }, { onSuccess: () => toast.success('Quote queued'), onError: () => toast.error('Send failed') })}>Quote</Button>
-              <Button type="button" variant="outline" onClick={() => openLead && action.mutate({ id: openLead.id, action: 'log-call', body: { notes: 'Called', stage: 'CONTACTED' } }, { onSuccess: () => toast.success('Call logged'), onError: () => toast.error('Could not log the call') })}>Log call</Button>
+              <Button type="button" variant="outline" onClick={() => openLead && action.mutate({ id: openLead.id, action: 'send-quote' }, { onSuccess: () => toast.success('Quote queued'), onError: (err) => toast.error(errorMessage(err, 'Send failed')) })}>Quote</Button>
+              <Button type="button" variant="outline" onClick={() => openLead && action.mutate({ id: openLead.id, action: 'log-call', body: { notes: 'Called', stage: 'CONTACTED' } }, { onSuccess: () => toast.success('Call logged'), onError: (err) => toast.error(errorMessage(err, 'Could not log the call')) })}>Log call</Button>
               {openLead && openLead.stage !== 'WON' && openLead.stage !== 'LOST' && (
                 <>
                   <Button type="button" onClick={() => { setConvertLead(openLead); setOpenLead(null); }}>Book</Button>
                   <Button type="button" variant="outline" onClick={() => {
                     if (!openLead || !eventDate) { toast.error('Choose an event date'); return; }
-                    action.mutate({ id: openLead.id, action: 'convert-event', body: { eventDate, venue: 'LAWN', pax: 80 } }, { onSuccess: () => { toast.success('Event created'); setOpenLead(null); }, onError: () => toast.error('Convert failed') });
+                    action.mutate({ id: openLead.id, action: 'convert-event', body: { eventDate, venue: 'LAWN', pax: 80 } }, { onSuccess: () => { toast.success('Event created'); setOpenLead(null); }, onError: (err) => toast.error(errorMessage(err, 'Convert failed')) });
                   }}>Event</Button>
                   <Button type="button" variant="ghost" onClick={() => { setLostLead(openLead); setOpenLead(null); }}>Lost</Button>
                 </>
@@ -677,7 +683,7 @@ export default function LeadsPage() {
                 id: convertLead.id,
                 action: 'convert-booking',
                 body: { roomId: convert.roomId, checkIn: convert.checkIn, checkOut: convert.checkOut, adults: Number(convert.adults) },
-              }, { onSuccess: () => { toast.success('Booking created'); setConvertLead(null); }, onError: () => toast.error('Convert failed') })}>Convert</Button>
+              }, { onSuccess: () => { toast.success('Booking created'); setConvertLead(null); }, onError: (err) => toast.error(errorMessage(err, 'Convert failed')) })}>Convert</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
@@ -687,7 +693,7 @@ export default function LeadsPage() {
             <DialogHeader><DialogTitle>Mark lost</DialogTitle></DialogHeader>
             <Input placeholder="Reason" value={lostReason} onChange={(e) => setLostReason(e.target.value)} />
             <DialogFooter>
-              <Button onClick={() => lostLead && lostReason.trim() && action.mutate({ id: lostLead.id, action: 'lost', body: { lostReason } }, { onSuccess: () => { toast.success('Marked lost'); setLostLead(null); setLostReason(''); }, onError: () => toast.error('Could not mark lost') })}>Save</Button>
+              <Button onClick={() => lostLead && lostReason.trim() && action.mutate({ id: lostLead.id, action: 'lost', body: { lostReason } }, { onSuccess: () => { toast.success('Marked lost'); setLostLead(null); setLostReason(''); }, onError: (err) => toast.error(errorMessage(err, 'Could not mark lost')) })}>Save</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>

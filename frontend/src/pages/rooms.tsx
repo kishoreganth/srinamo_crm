@@ -21,6 +21,7 @@ import PageHeader from '@/components/layout/page-header';
 import { ErrorState } from '@/components/layout/empty-state';
 import { AsyncButton } from '@/components/motion/async-button';
 import type { Room, RoomStatus } from '@/types';
+import { errorMessage } from '@/lib/errors';
 
 const roomTypeSchema = z.object({
   name: z.string().min(1),
@@ -53,8 +54,8 @@ export default function RoomsPage() {
       window.setTimeout(() => setFlashId((cur) => (cur === id ? '' : cur)), 400);
       setShowStatusDialog(false);
       toast.success('Room status updated');
-    } catch {
-      toast.error('Failed to update status');
+    } catch (err) {
+      toast.error(errorMessage(err, 'Failed to update status'));
     }
   };
 
@@ -70,8 +71,8 @@ export default function RoomsPage() {
       setShowTypeDialog(false);
       typeForm.reset();
       toast.success('Room type created');
-    } catch {
-      toast.error('Failed to create room type');
+    } catch (err) {
+      toast.error(errorMessage(err, 'Failed to create room type'));
     }
   };
 

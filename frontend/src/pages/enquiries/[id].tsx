@@ -19,6 +19,7 @@ import { EnquiryForm, RecordingUploader, enquiryToForm, formToBody, type Enquiry
 import { AsyncButton } from '@/components/motion/async-button';
 import { ConfirmDialog } from '@/components/motion/confirm-dialog';
 import { prefersReducedMotion } from '@/components/motion/reduced';
+import { errorMessage } from '@/lib/errors';
 
 function Player({ enquiryId, recording }: { enquiryId: string; recording: EnquiryRecording }) {
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -85,8 +86,8 @@ export default function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) 
       await save.mutateAsync({ id: enquiryId, body: formToBody(form) });
       localStorage.removeItem(`enquiry-draft:${enquiryId}`);
       toast.success('Enquiry updated');
-    } catch {
-      toast.error('Could not update the enquiry');
+    } catch (err) {
+      toast.error(errorMessage(err, 'Could not update the enquiry'));
     }
   };
 
@@ -97,8 +98,8 @@ export default function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) 
       await uploadEnquiryRecording(enquiryId, file, setProgress);
       toast.success('Recording saved');
       refetch();
-    } catch {
-      toast.error('Could not save that recording');
+    } catch (err) {
+      toast.error(errorMessage(err, 'Could not save that recording'));
     } finally {
       setUploading(false);
     }
@@ -114,8 +115,8 @@ export default function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) 
         setLeaving('');
         refetch();
       }, prefersReducedMotion() ? 0 : 180);
-    } catch {
-      toast.error('Only admin can delete a recording');
+    } catch (err) {
+      toast.error(errorMessage(err, 'Only admin can delete a recording'));
     }
   };
 
@@ -144,7 +145,7 @@ export default function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) 
                 toast.success(result.created ? 'Guest created' : 'Linked to the existing guest');
                 navigate(`/guests/${result.guestId}`);
               },
-              onError: () => toast.error('Could not convert to a guest'),
+              onError: (err) => toast.error(errorMessage(err, 'Could not convert to a guest')),
             })}
           >
             Convert to guest

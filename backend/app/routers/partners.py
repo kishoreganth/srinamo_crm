@@ -13,12 +13,13 @@ from app.dependencies import get_current_user, require_admin
 from app.models import Commission, Partner
 from app.serialize import row_to_dict
 from app.services.phone import normalize_phone
+from app.validation import Percent, RequiredText
 
 router = APIRouter(prefix="/api/partners", tags=["Partners"])
 
 
 class PartnerBody(BaseModel):
-    name: str
+    name: RequiredText
     type: str = "OTHER"
     phone: Optional[str] = None
     email: Optional[str] = None
@@ -26,7 +27,7 @@ class PartnerBody(BaseModel):
     location: Optional[str] = None
     tier: Optional[str] = None
     instagram: Optional[str] = None
-    commissionRate: Optional[float] = 10
+    commissionRate: Optional[Percent] = 10
     notes: Optional[str] = None
     isActive: Optional[bool] = True
 
@@ -40,7 +41,7 @@ def _hide_rate(data: dict, user) -> dict:
 
 
 @router.get("")
-async def list_partners(user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def list_partners(user=Depends(require_admin), db: AsyncSession = Depends(get_db)):
     rows = (await db.execute(select(Partner).order_by(Partner.name.asc()))).scalars().all()
     return [_hide_rate(row_to_dict(p), user) for p in rows]
 
@@ -56,7 +57,7 @@ async def create_partner(body: PartnerBody, db: AsyncSession = Depends(get_db)):
         location=body.location,
         tier=body.tier,
         instagram=body.instagram.strip().lstrip("@") if body.instagram else None,
-        commissionRate=Decimal(str(body.commissionRate or 10)),
+        commissionRate=Decimal(str(10 if body.commissionRate is None else body.commissionRate)),
         notes=body.notes,
         isActive=True if body.isActive is None else body.isActive,
     )
@@ -81,7 +82,7 @@ async def list_commissions(
 
 
 @router.get("/{id}")
-async def get_partner(id: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def get_partner(id: str, user=Depends(require_admin), db: AsyncSession = Depends(get_db)):
     p = await db.get(Partner, id)
     if not p:
         raise HTTPException(404, "Partner not found")

@@ -9,21 +9,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.database import get_db
-from app.dependencies import get_current_user
+from app.dependencies import get_current_user, require_admin
 from app.models import EventDeal, InventoryBlock
 from app.serialize import row_to_dict
 from app.services.commission import accrue_commission
+from app.validation import NonNegativeMoney, Participants, parse_datetime
+from pydantic import Field
 
-router = APIRouter(prefix="/api/events", tags=["Events"])
+# Events are admin-only in the UI (sidebar, app-layout adminOnlyRoutes); the API matches.
+router = APIRouter(prefix="/api/events", tags=["Events"], dependencies=[Depends(require_admin)])
 
 
 class EventBody(BaseModel):
     type: str = "WEDDING"
     eventDate: str
     venue: str = "LAWN"
-    pax: int = 50
+    pax: Participants = 50
     status: Optional[str] = None
-    quotedAmount: Optional[float] = None
+    quotedAmount: Optional[NonNegativeMoney] = None
     exclusiveBuyout: bool = False
     leadId: Optional[str] = None
     guestId: Optional[str] = None
@@ -33,7 +36,7 @@ class EventBody(BaseModel):
 
 class RoomHoldBody(BaseModel):
     roomId: Optional[str] = None
-    nights: int = 1
+    nights: int = Field(default=1, ge=1, le=60)
     exclusive: bool = False
 
 
@@ -53,7 +56,7 @@ async def list_events(user=Depends(get_current_user), db: AsyncSession = Depends
 async def create_event(body: EventBody, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     event = EventDeal(
         type=body.type,
-        eventDate=datetime.fromisoformat(body.eventDate),
+        eventDate=parse_datetime(body.eventDate, "Event date"),
         venue=body.venue,
         pax=body.pax,
         status=body.status or "INQUIRY",
@@ -97,7 +100,7 @@ async def update_event(id: str, body: EventBody, user=Depends(get_current_user),
     if not event:
         raise HTTPException(404, "Event not found")
     event.type = body.type
-    event.eventDate = datetime.fromisoformat(body.eventDate)
+    event.eventDate = parse_datetime(body.eventDate, "Event date")
     event.venue = body.venue
     event.pax = body.pax
     if body.status:

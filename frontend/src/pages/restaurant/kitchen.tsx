@@ -10,6 +10,7 @@ import { toast } from 'sonner';
 import PageHeader from '@/components/layout/page-header';
 import { EmptyState, ErrorState } from '@/components/layout/empty-state';
 import type { FoodOrderStatus } from '@/types';
+import { errorMessage } from '@/lib/errors';
 
 export default function KitchenPage() {
   const { data: orders, isLoading, isError, refetch } = useKitchenOrders();
@@ -22,8 +23,8 @@ export default function KitchenPage() {
       setFlashId(id);
       window.setTimeout(() => setFlashId((cur) => (cur === id ? '' : cur)), 400);
       toast.success(`Order marked as ${status.toLowerCase()}`);
-    } catch {
-      toast.error('Failed to update order');
+    } catch (err) {
+      toast.error(errorMessage(err, 'Failed to update order'));
     }
   };
 
