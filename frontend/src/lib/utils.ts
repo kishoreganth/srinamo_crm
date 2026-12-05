@@ -47,6 +47,12 @@ export function formatDate(date: string | Date): string {
   }).format(new Date(date));
 }
 
+/** Stay dates (check-in / check-out) are calendar days stored at UTC midnight:
+ *  read them in UTC so a same-day visit ending 23:59 never shows as the next day. */
+export function formatStayDate(date: string | Date): string {
+  return new Intl.DateTimeFormat('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }).format(new Date(date));
+}
+
 export function formatDateTime(date: string | Date): string {
   return new Intl.DateTimeFormat('en-IN', {
     day: '2-digit',

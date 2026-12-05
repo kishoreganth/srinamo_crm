@@ -67,6 +67,7 @@ export function useUpdateBookingStatus() {
       actualChildren?: number;
       primaryIdDocumentUrl?: string;
       companions?: { guestName: string; idType?: string; idNumber?: string; idDocumentUrl?: string }[];
+      force?: boolean;
     }) => {
       const { id, ...body } = data;
       const res = await api.patch(`/bookings/${id}/status`, body);

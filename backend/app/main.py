@@ -12,6 +12,7 @@ from app.routers.upload import download_id_document
 from app.services.safety import assert_production_secrets, node_env
 from app.config import get_settings
 from app.routers import (
+    exports,
     auth,
     rooms,
     room_types,
@@ -112,6 +113,7 @@ app.include_router(campaigns.router)
 app.include_router(feedback.router)
 app.include_router(enquiries.router)
 app.include_router(settings.router)
+app.include_router(exports.router)
 
 
 @app.get("/uploads/id-documents/{filename}")

@@ -448,6 +448,10 @@ class FolioItem(Base):
     category: Mapped[str] = mapped_column(String, nullable=False)
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     quantity: Mapped[int] = mapped_column(Integer, default=1)
+    # What created the line: PACKAGE, AMENITY, FOOD_ORDER or ACTIVITY_BOOKING,
+    # and that row's id. Lets a cancelled order or activity void its own charge.
+    refType: Mapped[str | None] = mapped_column(String, nullable=True)
+    refId: Mapped[str | None] = mapped_column(String, nullable=True)
     createdAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
 
     booking: Mapped["Booking"] = relationship(back_populates="folioItems", lazy="noload")
@@ -455,6 +459,7 @@ class FolioItem(Base):
     __table_args__ = (
         Index("FolioItem_bookingId_idx", "bookingId"),
         Index("FolioItem_category_idx", "category"),
+        Index("FolioItem_refId_idx", "refId"),
     )
 
 
@@ -626,7 +631,12 @@ class Amenity(Base):
     name: Mapped[str] = mapped_column(String, unique=True, nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     price: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("0"))
+    # FLAT: price x quantity. PER_PERSON: same sum, quantity is people.
+    # PER_DAY: price x quantity x days of the stay (extra bedding).
     chargeType: Mapped[str] = mapped_column(String, default="FLAT")
+    duration: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Units available per day across all bookings (40 extra beds). None = no limit.
+    stockPerDay: Mapped[int | None] = mapped_column(Integer, nullable=True)
     included: Mapped[bool] = mapped_column(Boolean, default=False)
     isActive: Mapped[bool] = mapped_column(Boolean, default=True)
     createdAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
@@ -933,6 +943,8 @@ class ResortProfile(Base):
     address: Mapped[str | None] = mapped_column(Text, nullable=True)
     phone: Mapped[str | None] = mapped_column(String, nullable=True)
     email: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Children below this age are free; from this age they pay the adult rate.
+    childFreeAge: Mapped[int] = mapped_column(Integer, default=5, server_default="5")
     updatedAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
 
 

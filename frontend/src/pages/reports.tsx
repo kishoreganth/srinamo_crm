@@ -13,6 +13,7 @@ import { formatCurrency } from '@/lib/utils';
 import { CalendarDays, BedDouble, IndianRupee, UserCheck, Users, UserPlus, Repeat } from 'lucide-react';
 import { ErrorState } from '@/components/layout/empty-state';
 import PageHeader from '@/components/layout/page-header';
+import { ExportsPanel } from '@/components/exports-panel';
 
 const COLORS = ['#1f6b45', '#8a6230', '#3d6b8a', '#9f2d2d', '#3a1868', '#0b2c4d'];
 const chartTip = { background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: 12, color: 'var(--text)' };
@@ -53,7 +54,12 @@ export default function ReportsPage() {
           <TabsTrigger value="food">Food Sales</TabsTrigger>
           <TabsTrigger value="guests">Guest Analytics</TabsTrigger>
           <TabsTrigger value="week">This week</TabsTrigger>
+          <TabsTrigger value="downloads">Downloads</TabsTrigger>
         </TabsList>
+
+        <TabsContent value="downloads" className="mt-4">
+          <ExportsPanel />
+        </TabsContent>
 
         <TabsContent value="overview" className="mt-4 space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">

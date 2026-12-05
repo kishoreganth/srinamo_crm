@@ -33,6 +33,7 @@ import type { Lead, LeadStage } from '@/types';
 import { cn, enumLabel, formatCurrency, formatDate, getStatusColor } from '@/lib/utils';
 import { PhoneField } from '@/components/phone-field';
 import { LanguageSelect } from '@/components/language-select';
+import { usePackages } from '@/hooks/usePackages';
 import { errorMessage } from '@/lib/errors';
 
 const STAGES: LeadStage[] = ['NEW', 'CONTACTED', 'QUOTED', 'HOLD', 'WON', 'LOST'];
@@ -152,7 +153,8 @@ export default function LeadsPage() {
   const [lostLead, setLostLead] = useState<Lead | null>(null);
   const [lostReason, setLostReason] = useState('');
   const [eventDate, setEventDate] = useState('');
-  const [convert, setConvert] = useState({ roomId: '', checkIn: '', checkOut: '', adults: '2' });
+  const [convert, setConvert] = useState({ roomId: '', checkIn: '', checkOut: '', adults: '2', children: '0', packageId: '' });
+  const { data: packages } = usePackages();
   const [bulkStage, setBulkStage] = useState<LeadStage>('CONTACTED');
   const [bulkOwner, setBulkOwner] = useState('');
   const [confirmStage, setConfirmStage] = useState(false);
@@ -679,13 +681,36 @@ export default function LeadsPage() {
                 <option value="">Select</option>
                 {(rooms || []).map((room) => <option key={room.id} value={room.id}>{room.roomNumber} · {room.roomType?.name}</option>)}
               </select>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <Label>Paying guests</Label>
+                  <Input type="number" min={0} value={convert.adults} onChange={(e) => setConvert({ ...convert, adults: e.target.value })} />
+                </div>
+                <div className="space-y-1">
+                  <Label>Free children</Label>
+                  <Input type="number" min={0} value={convert.children} onChange={(e) => setConvert({ ...convert, children: e.target.value })} />
+                </div>
+              </div>
+              <Label>Day package</Label>
+              <select className="w-full rounded-md border border-line bg-surface px-3 py-2 text-sm text-ink" value={convert.packageId} onChange={(e) => setConvert({ ...convert, packageId: e.target.value })}>
+                <option value="">Select</option>
+                {(packages || []).map((pkg) => <option key={pkg.id} value={pkg.id}>{pkg.name} · ₹{Number(pkg.pricePerPerson).toLocaleString('en-IN')} per person per day</option>)}
+              </select>
             </div>
             <DialogFooter>
               <Button variant="outline" onClick={() => setConvertLead(null)}>Cancel</Button>
-              <Button onClick={() => convertLead && action.mutate({
+              <Button disabled={!convert.roomId || !convert.packageId || !convert.checkIn || !convert.checkOut} onClick={() => convertLead && action.mutate({
                 id: convertLead.id,
                 action: 'convert-booking',
-                body: { roomId: convert.roomId, checkIn: convert.checkIn, checkOut: convert.checkOut, adults: Number(convert.adults) },
+                body: {
+                  roomId: convert.roomId,
+                  // Same date in and out is a day visit, as on the New Booking screen.
+                  checkIn: convert.checkIn === convert.checkOut ? `${convert.checkIn}T00:00:00` : convert.checkIn,
+                  checkOut: convert.checkIn === convert.checkOut ? `${convert.checkOut}T23:59:00` : convert.checkOut,
+                  adults: Number(convert.adults) || 0,
+                  children: Number(convert.children) || 0,
+                  packageId: convert.packageId,
+                },
               }, { onSuccess: () => { toast.success('Booking created'); setConvertLead(null); }, onError: (err) => toast.error(errorMessage(err, 'Convert failed')) })}>Convert</Button>
             </DialogFooter>
           </DialogContent>

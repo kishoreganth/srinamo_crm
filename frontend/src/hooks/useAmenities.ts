@@ -15,7 +15,7 @@ export function useAmenities(includeInactive = false) {
 export function useSaveAmenity() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (data: { id?: string; name: string; description?: string; price: number; isActive: boolean; chargeType?: string; included?: boolean }) => {
+    mutationFn: async (data: { id?: string; name: string; description?: string; price: number; isActive: boolean; chargeType?: string; included?: boolean; duration?: string; stockPerDay?: number | null }) => {
       if (data.id) {
         const res = await api.patch<Amenity>(`/amenities/${data.id}`, data);
         return res.data;

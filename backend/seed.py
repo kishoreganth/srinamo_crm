@@ -105,17 +105,11 @@ async def _seed_day_rates(db: AsyncSession) -> None:
         ("10:00 to 21:30", 2900, "10:00", "21:30", "Lunch, hi-tea and dinner. All amenities except auditorium, cricket turf and steam bath.", 3),
         ("07:30 to 21:30", 3100, "07:30", "21:30", "Breakfast, lunch, hi-tea and dinner. All amenities except auditorium, cricket turf and steam bath.", 4),
     ]
+    # Defaults are added once. After that the admin owns prices and wording in
+    # Settings, so a restart must never put the old values back.
     for name, price, start, end, includes, order in packages:
         existing = await db.execute(select(DayPackage).where(DayPackage.name == name))
-        row = existing.scalar_one_or_none()
-        if row:
-            row.pricePerPerson = Decimal(price)
-            row.startsAt = start
-            row.endsAt = end
-            row.includes = includes
-            row.sortOrder = order
-            row.isActive = True
-        else:
+        if existing.scalar_one_or_none() is None:
             db.add(DayPackage(
                 name=name, pricePerPerson=Decimal(price), startsAt=start, endsAt=end,
                 includes=includes, sortOrder=order, isActive=True,
@@ -138,22 +132,23 @@ async def _seed_day_rates(db: AsyncSession) -> None:
         ("Auditorium", "3 hours", 25000, "FLAT", False),
         ("Cricket turf before 5pm", "2 hours", 3000, "FLAT", False),
         ("Cricket turf from 5pm", "2 hours", 5000, "FLAT", False),
-        ("Steam bath", "15 minutes. About 50 people at a time.", 150, "PER_PERSON", False),
-        ("Extra bedding", "35 to 40 extra beds are available.", 0, "FLAT", False),
+        ("Steam bath", "15 minutes per person.", 150, "PER_PERSON", False),
+        ("Extra bedding", "Rs 50 per bed per day.", 50, "PER_DAY", False),
     ]
+    durations = {
+        "Auditorium": "3 hours",
+        "Cricket turf before 5pm": "2 hours",
+        "Cricket turf from 5pm": "2 hours",
+        "Steam bath": "15 minutes",
+    }
+    stock = {"Extra bedding": 40}
     for name, description, price, charge, included in amenities:
         existing = await db.execute(select(Amenity).where(Amenity.name == name))
-        row = existing.scalar_one_or_none()
-        if row:
-            row.description = description
-            row.price = Decimal(price)
-            row.chargeType = charge
-            row.included = included
-            row.isActive = True
-        else:
+        if existing.scalar_one_or_none() is None:
             db.add(Amenity(
                 name=name, description=description, price=Decimal(price),
                 chargeType=charge, included=included, isActive=True,
+                duration=durations.get(name), stockPerDay=stock.get(name),
             ))
     await db.commit()
     print("  Day packages and amenities saved")
@@ -194,6 +189,14 @@ async def _stamp_head_if_new(engine) -> None:
 
 async def _ensure_booking_overlap(engine) -> None:
     """Database-level overlap guard. Migrations are not run on a fresh volume."""
+    try:
+        await _add_booking_overlap(engine)
+    except Exception as exc:  # an old database must not stop the app from starting
+        print(f"  WARNING: booking overlap guard not added ({type(exc).__name__}). "
+              "This database predates the current schema; double bookings are still refused by the app.")
+
+
+async def _add_booking_overlap(engine) -> None:
     async with engine.begin() as conn:
         await conn.execute(text("CREATE EXTENSION IF NOT EXISTS btree_gist"))
         await conn.execute(text(
@@ -223,7 +226,17 @@ async def main():
     engine = create_async_engine(db_url)
     session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
-    fresh = await _schema_version(engine) is None
+    version = await _schema_version(engine)
+    fresh = version is None
+    if not fresh:
+        from alembic.config import Config
+        from alembic.script import ScriptDirectory
+        backend_dir = os.path.dirname(os.path.abspath(__file__))
+        head = ScriptDirectory.from_config(Config(os.path.join(backend_dir, "alembic.ini"))).get_current_head()
+        if version != head:
+            print(f"Database schema is at {version}; this code needs {head}.")
+            print("Run once:  docker compose run --rm backend python -m alembic upgrade head")
+            sys.exit(1)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     if fresh:

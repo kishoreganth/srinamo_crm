@@ -13,11 +13,19 @@ interface StatCardProps {
   icon: LucideIcon;
   trend?: { value: number; label: string };
   className?: string;
+  /** Makes the whole card a link, e.g. to the list behind the number. */
+  onClick?: () => void;
 }
 
-export function StatCard({ label, value, count, format, icon: Icon, trend, className }: StatCardProps) {
+export function StatCard({ label, value, count, format, icon: Icon, trend, className, onClick }: StatCardProps) {
   return (
-    <Card className={cn('p-6', className)}>
+    <Card
+      className={cn('p-6', onClick && 'motion-lift cursor-pointer transition-colors hover:border-accent', className)}
+      onClick={onClick}
+      role={onClick ? 'link' : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      onKeyDown={onClick ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onClick(); } } : undefined}
+    >
       <div className="flex items-center justify-between">
         <div className="space-y-1">
           <p className="text-sm font-medium text-muted">{label}</p>

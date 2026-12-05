@@ -6,7 +6,7 @@ import {
   useFolio, usePayments,
   useAddFolioItem, useRecordPayment, useRecordRefund, useGenerateInvoice,
 } from '@/hooks/useBilling';
-import { formatCurrency, formatDate, formatDateTime, folioLineTotal, getStatusColor, getDaysBetween } from '@/lib/utils';
+import { formatCurrency, formatDate, formatDateTime, folioLineTotal, getStatusColor, getDaysBetween, formatStayDate } from '@/lib/utils';
 import { openPrivateFile } from '@/lib/files';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -27,6 +27,7 @@ import type { FolioCategory, PaymentMethod, InvoiceType } from '@/types';
 import { AsyncButton } from '@/components/motion/async-button';
 import { CountUp } from '@/components/motion/count-up';
 import { errorMessage } from '@/lib/errors';
+import { useAuthStore } from '@/stores/auth.store';
 
 interface Props {
   bookingId?: string;
@@ -34,6 +35,7 @@ interface Props {
 
 export default function BillingPage({ bookingId }: Props) {
   const { data: booking, isLoading: bookingLoading, isError: bookingError, refetch: refetchBooking } = useBooking(bookingId ?? '');
+  const isAdmin = useAuthStore((s) => s.user?.role) === 'ADMIN';
   const { data: folioItems, isError: folioError, refetch: refetchFolio } = useFolio(bookingId ?? '');
   const { data: payments, isError: paymentsError, refetch: refetchPayments } = usePayments(bookingId ?? '');
   const addFolio = useAddFolioItem();
@@ -125,7 +127,8 @@ export default function BillingPage({ bookingId }: Props) {
     return acc;
   }, {});
 
-  const subtotal = (folioItems ?? []).reduce((sum, i) => sum + (i.category === 'TAX' || i.category === 'CANCELLED' ? 0 : folioLineTotal(i.amount, i.quantity)), 0);
+  // The server marks each line charged or not (voided orders, cancelled stays).
+  const subtotal = (folioItems ?? []).reduce((sum, i) => sum + (i.category === 'TAX' || i.charged === false ? 0 : folioLineTotal(i.amount, i.quantity)), 0);
   const taxItems = (folioItems ?? []).filter((i) => i.category === 'TAX');
   const taxTotal = taxItems.reduce((sum, i) => sum + i.amount, 0);
   const total = booking.totalAmount;
@@ -229,7 +232,7 @@ export default function BillingPage({ bookingId }: Props) {
         <Separator orientation="vertical" className="h-10" />
         <div>
           <p className="text-sm text-muted">Stay</p>
-          <p className="font-medium">{formatDate(booking.checkIn)} - {formatDate(booking.checkOut)}</p>
+          <p className="font-medium">{formatStayDate(booking.checkIn)}{formatStayDate(booking.checkIn) === formatStayDate(booking.checkOut) ? '' : ` - ${formatStayDate(booking.checkOut)}`}</p>
         </div>
       </div>
 
@@ -255,7 +258,7 @@ export default function BillingPage({ bookingId }: Props) {
                         <TableRow key={item.id}>
                           <TableCell>{item.description}</TableCell>
                           <TableCell>{formatDate(item.createdAt)}</TableCell>
-                          <TableCell className="text-right font-medium">{formatCurrency(folioLineTotal(item.amount, item.quantity))}</TableCell>
+                          <TableCell className={`text-right font-medium ${item.charged === false ? 'text-muted line-through' : ''}`}>{formatCurrency(folioLineTotal(item.amount, item.quantity))}</TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
@@ -371,7 +374,7 @@ export default function BillingPage({ bookingId }: Props) {
                   <SelectItem value="FOOD">Food</SelectItem>
                   <SelectItem value="ACTIVITY">Activity</SelectItem>
                   <SelectItem value="EXTRA">Extra</SelectItem>
-                  <SelectItem value="TAX">Tax</SelectItem>
+                  {isAdmin && <SelectItem value="CANCELLATION_FEE">Cancellation fee (cancelled / no-show only)</SelectItem>}
                 </SelectContent>
               </Select>
             </div>

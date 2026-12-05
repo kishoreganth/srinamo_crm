@@ -100,6 +100,7 @@ export default function Header({ title }: HeaderProps) {
           </div>
         )}
       </div>
+      <div className="ml-auto flex shrink-0 items-center gap-2">
       <ThemeToggle />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -134,6 +135,7 @@ export default function Header({ title }: HeaderProps) {
           </DropdownMenuContent>
         </DropdownMenu>
       )}
+      </div>
     </header>
   );
 }

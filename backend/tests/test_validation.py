@@ -97,7 +97,9 @@ async def test_payment_amount_limits_and_overpayment(client):
     assert (await pay(float(package["pricePerPerson"]))).status_code in (200, 201)
     nothing = await pay(1)
     assert nothing.status_code == 400 and "Nothing is due" in nothing.text
-    assert (await pay(500, paymentType="ADVANCE")).status_code in (200, 201)
+    # An advance is capped by the bill too: the desk never collects more than is owed.
+    advance = await pay(500, paymentType="ADVANCE")
+    assert advance.status_code == 400 and "Nothing is due" in advance.text, advance.text
 
 
 # APP-2 and APP-7: folio charges are positive and Booking.totalAmount follows the folio
@@ -157,7 +159,10 @@ async def test_past_check_in_admin_only(client):
 async def test_check_in_capacity_and_reprice(client):
     admin = await _admin(client)
     room_id, beds = await _room(client, admin)
-    res, package = await _booking(client, admin, room_id, adults=1)
+    # Check-in is only allowed on or after the stay's start day.
+    from app.validation import today_ist
+    res, package = await _booking(client, admin, room_id, adults=1, day=today_ist().isoformat())
+    assert res.status_code in (200, 201), res.text
     booking_id = res.json()["id"]
     too_many = await client.patch(f"/api/bookings/{booking_id}/status", headers=admin, json={
         "status": "CHECKED_IN", "actualAdults": beds + 1, "actualChildren": 0})

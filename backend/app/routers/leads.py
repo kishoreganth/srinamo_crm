@@ -52,6 +52,8 @@ class ConvertBookingBody(BaseModel):
     checkOut: str
     adults: Adults = 1
     children: Children = 0
+    # Day package to charge. Missing means the first active package.
+    packageId: Optional[str] = None
 
 
 class ConvertEventBody(BaseModel):
@@ -463,7 +465,6 @@ async def mark_lost(id: str, body: LostBody, user=Depends(get_current_user), db:
 
 @router.post("/{id}/convert-booking")
 async def convert_booking(id: str, body: ConvertBookingBody, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    from app.routers.bookings import _calculate_price, _generate_booking_code
 
     lead = await db.get(Lead, id)
     if not lead:
@@ -484,38 +485,35 @@ async def convert_booking(id: str, body: ConvertBookingBody, user=Depends(get_cu
         db.add(guest)
         await db.flush()
 
-    ci = parse_datetime(body.checkIn, "Check-in")
-    co = parse_datetime(body.checkOut, "Check-out")
-    if body.adults + body.children < 1:
-        raise HTTPException(400, "Enter at least one person")
-    room = await allocate_room(db, body.roomId, ci, co)
-    from app.services.inventory import beds_in_rooms, check_capacity
-    check_capacity(body.adults + body.children, beds_in_rooms([room]), 0)
-    total = await _calculate_price(db, room.roomTypeId, ci, co)
-    code = await _generate_booking_code(db)
-    booking = Booking(
-        bookingCode=code,
-        guestId=guest.id,
-        roomId=room.id,
-        checkIn=ci,
-        checkOut=co,
-        adults=body.adults,
-        children=body.children,
-        status="CONFIRMED",
-        source="PARTNER" if lead.partnerId else "WHATSAPP",
-        partnerId=lead.partnerId,
-        totalAmount=total,
+    package_id = body.packageId
+    if not package_id:
+        from app.models import DayPackage
+        first = (await db.execute(
+            select(DayPackage).where(DayPackage.isActive == True).order_by(DayPackage.sortOrder.asc(), DayPackage.pricePerPerson.asc()).limit(1)
+        )).scalar_one_or_none()
+        if not first:
+            raise HTTPException(400, "Add a day package in Settings first")
+        package_id = first.id
+    # Same rules and pricing as the New Booking screen.
+    from app.routers.bookings import BookingSource, CreateBookingRequest, create_booking
+    await db.commit()
+    created = await create_booking(
+        CreateBookingRequest(
+            guestId=guest.id,
+            roomId=body.roomId,
+            checkIn=body.checkIn,
+            checkOut=body.checkOut,
+            adults=body.adults,
+            children=body.children,
+            packageId=package_id,
+            source=BookingSource.PARTNER if lead.partnerId else BookingSource.WHATSAPP,
+            partnerId=lead.partnerId,
+        ),
+        user=user,
+        db=db,
     )
-    db.add(booking)
-    await db.flush()
-    db.add(FolioItem(
-        bookingId=booking.id,
-        description=f"Room Charges - {room.roomType.name if room.roomType else 'Room'}",
-        category="ROOM",
-        amount=total,
-        quantity=1,
-    ))
-    await accrue_commission(db, partner_id=lead.partnerId, base_amount=total, booking_id=booking.id)
+    booking = await db.get(Booking, created["id"])
+    lead = await db.get(Lead, id)
     lead.stage = LeadStage.WON
     lead.convertedGuestId = guest.id
     lead.convertedBookingId = booking.id

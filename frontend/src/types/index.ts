@@ -22,7 +22,7 @@ export type TaskPriority = 'LOW' | 'MEDIUM' | 'HIGH' | 'URGENT';
 export type TaskStatus = 'PENDING' | 'IN_PROGRESS' | 'COMPLETED';
 export type DayType = 'WEEKDAY' | 'WEEKEND' | 'ALL';
 export type ActivityBookingStatus = 'CONFIRMED' | 'COMPLETED' | 'CANCELLED';
-export type FolioCategory = 'ROOM' | 'FOOD' | 'ACTIVITY' | 'LAUNDRY' | 'MINIBAR' | 'DAMAGE' | 'OTHER' | 'EXTRA' | 'TAX' | 'CANCELLED';
+export type FolioCategory = 'ROOM' | 'FOOD' | 'ACTIVITY' | 'LAUNDRY' | 'MINIBAR' | 'DAMAGE' | 'OTHER' | 'EXTRA' | 'TAX' | 'CANCELLED' | 'PACKAGE' | 'AMENITY' | 'VOID' | 'CANCELLATION_FEE';
 export type InvoiceType = 'GST' | 'SIMPLE';
 
 export interface User {
@@ -269,7 +269,12 @@ export interface Amenity {
   name: string;
   description?: string;
   price: number;
-  chargeType?: 'FLAT' | 'PER_PERSON' | string;
+  /** FLAT: price x quantity. PER_PERSON: same, quantity = people. PER_DAY: price x quantity x days. */
+  chargeType?: 'FLAT' | 'PER_PERSON' | 'PER_DAY' | string;
+  /** e.g. "3 hours" */
+  duration?: string | null;
+  /** Units available per day across all bookings (extra beds). null = no limit. */
+  stockPerDay?: number | null;
   included?: boolean;
   isActive: boolean;
 }
@@ -373,6 +378,8 @@ export interface FolioItem {
   amount: number;
   quantity: number;
   createdAt: string;
+  /** false: shown for history but not owed (voided order, cancelled stay, note). */
+  charged?: boolean;
 }
 
 export interface CreateFolioItemRequest {

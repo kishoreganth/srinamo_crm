@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useGuest, useGuestBookings, useUpdateGuest } from '@/hooks/useGuests';
 import { useMessages, useSendAction } from '@/hooks/useCrm';
 import { navigate } from '@/lib/navigate';
-import { formatCurrency, formatDate, getStatusColor } from '@/lib/utils';
+import { formatCurrency, formatDate, getStatusColor, formatStayDate } from '@/lib/utils';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -230,8 +230,8 @@ export default function GuestDetailPage({ guestId }: Props) {
                           <TableRow key={b.id} className="cursor-pointer" onClick={() => navigate(`/bookings/${b.id}`)}>
                             <TableCell className="font-medium">{b.bookingCode}</TableCell>
                             <TableCell>{b.room?.roomNumber}</TableCell>
-                            <TableCell>{formatDate(b.checkIn)}</TableCell>
-                            <TableCell>{formatDate(b.checkOut)}</TableCell>
+                            <TableCell>{formatStayDate(b.checkIn)}</TableCell>
+                            <TableCell>{formatStayDate(b.checkOut)}</TableCell>
                             <TableCell>
                               <Badge className={getStatusColor(b.status)}>{b.status.replace('_', ' ')}</Badge>
                             </TableCell>
