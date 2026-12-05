@@ -1,13 +1,17 @@
 import bcrypt
 from fastapi import APIRouter, Depends, HTTPException
 from typing import Optional
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 from enum import Enum
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.models import User
 from app.dependencies import require_admin
+from app.services.audit import record_audit
+
+# Admin sets every password. Reception cannot change any password, including its own.
+Password = Field(min_length=8, max_length=128)
 from app.serialize import row_to_dict
 
 
@@ -19,15 +23,19 @@ class UserRole(str, Enum):
 class CreateUserRequest(BaseModel):
     name: str
     email: EmailStr
-    password: str
+    password: str = Password
     role: UserRole
 
 
 class UpdateUserRequest(BaseModel):
     name: Optional[str] = None
     email: Optional[EmailStr] = None
-    password: Optional[str] = None
+    password: Optional[str] = Field(default=None, min_length=8, max_length=128)
     role: Optional[UserRole] = None
+
+
+class SetPasswordRequest(BaseModel):
+    password: str = Password
 
 
 router = APIRouter(prefix="/api/users", tags=["Users"])
@@ -70,6 +78,33 @@ async def get_user(id: str, db: AsyncSession = Depends(get_db)):
     if not user:
         raise HTTPException(404, "User not found")
     return {"id": user.id, "name": user.name, "email": user.email, "role": user.role, "isActive": user.isActive, "createdAt": user.createdAt.isoformat() if user.createdAt else None, "updatedAt": user.updatedAt.isoformat() if user.updatedAt else None}
+
+
+def _hash(password: str) -> str:
+    return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
+
+
+@router.post("/{id}/password")
+async def set_password(id: str, body: SetPasswordRequest, admin=Depends(require_admin), db: AsyncSession = Depends(get_db)):
+    """Admin sets a new password for any staff account, their own included."""
+    user = await db.get(User, id)
+    if not user:
+        raise HTTPException(404, "User not found")
+    user.passwordHash = _hash(body.password)
+    await record_audit(db, user_id=admin.id, action="PASSWORD", entity="User", entity_id=user.id, detail=f"Password set for {user.email}")
+    await db.commit()
+    return {"ok": True}
+
+
+@router.patch("/{id}/activate")
+async def activate_user(id: str, admin=Depends(require_admin), db: AsyncSession = Depends(get_db)):
+    user = await db.get(User, id)
+    if not user:
+        raise HTTPException(404, "User not found")
+    user.isActive = True
+    await record_audit(db, user_id=admin.id, action="ACTIVATE", entity="User", entity_id=user.id, detail=user.email)
+    await db.commit()
+    return {"id": user.id, "name": user.name, "email": user.email, "role": user.role, "isActive": user.isActive}
 
 
 @router.patch("/{id}", dependencies=[Depends(require_admin)])

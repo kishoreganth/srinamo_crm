@@ -344,6 +344,11 @@ async def create_booking(body: CreateBookingRequest, user=Depends(get_current_us
                 refId=amenity.id,
             ))
     await accrue_commission(db, partner_id=body.partnerId, base_amount=total_amount, booking_id=booking.id)
+    from app.services.audit import record_audit
+    await record_audit(
+        db, user_id=getattr(user, "id", None), action="CREATE", entity="Booking", entity_id=booking.id,
+        detail=f"{ci:%d %b} to {co:%d %b}, {body.adults} paying + {body.children} free, {len(rooms)} room(s), Rs {total_amount}",
+    )
     await _commit_booking(db)
     await db.refresh(booking)
 
@@ -636,6 +641,10 @@ async def update_booking(id: str, body: UpdateBookingRequest, user=Depends(get_c
     if ci >= co:
         raise HTTPException(400, "Check-out must be after check-in")
 
+    before = {
+        "ci": _naive(booking.checkIn), "co": _naive(booking.checkOut),
+        "people": f"{booking.adults}+{booking.children}",
+    }
     old_primary = booking.roomId
     new_primary = body.roomId or old_primary
     room_ids = await _booking_room_ids(db, booking)
@@ -695,6 +704,19 @@ async def update_booking(id: str, body: UpdateBookingRequest, user=Depends(get_c
         check_capacity(people, beds, extra_beds)
     await reprice_booking(db, booking)
 
+    changes = []
+    if dates_changed:
+        changes.append(f"dates {before['ci']:%d %b}-{before['co']:%d %b} -> {ci:%d %b}-{co:%d %b}")
+    if rooms_changed:
+        changes.append("room changed")
+    if body.adults is not None or body.children is not None:
+        changes.append(f"people {before['people']} -> {booking.adults}+{booking.children}")
+    if changes:
+        from app.services.audit import record_audit
+        await record_audit(
+            db, user_id=getattr(user, "id", None), action="EDIT", entity="Booking", entity_id=booking.id,
+            detail="; ".join(changes) + f"; total Rs {booking.totalAmount}",
+        )
     await _commit_booking(db)
     await db.refresh(booking)
     return row_to_dict(booking, rels={"guest", "room"})

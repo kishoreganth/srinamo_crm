@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Plus, Search, Eye, BookOpen } from 'lucide-react';
+import { Plus, Search, Eye, BookOpen, Download } from 'lucide-react';
+import { downloadExport } from '@/lib/download';
 import { toast } from 'sonner';
 import PageHeader from '@/components/layout/page-header';
 import { EmptyState, ErrorState } from '@/components/layout/empty-state';
@@ -42,6 +43,23 @@ export default function BookingsPage() {
   const [summary, setSummary] = useState<BulkReviewResult[] | null>(null);
   const headerRef = useRef<HTMLInputElement>(null);
   const isAdmin = useAuthStore((s) => s.user?.role) === 'ADMIN';
+  const [exporting, setExporting] = useState(false);
+
+  // Uses the From/To filter; without one, the current month.
+  const exportLog = async () => {
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const monthStart = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-01`;
+    const monthEnd = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate())}`;
+    setExporting(true);
+    try {
+      await downloadExport('bookings', from || monthStart, to || from || monthEnd);
+    } catch (err) {
+      toast.error(errorMessage(err, 'Download failed'));
+    } finally {
+      setExporting(false);
+    }
+  };
   const bulkReview = useBulkReview();
 
   const { data, isLoading, isError, refetch } = useBookings({ page, status, search, from, to });
@@ -126,7 +144,16 @@ export default function BookingsPage() {
       <PageHeader
         title="Bookings"
         description="Stays on the books. Search filters this page."
-        action={<Button onClick={() => navigate('/bookings/new')}><Plus className="h-4 w-4" /> New Booking</Button>}
+        action={
+          <div className="flex gap-2">
+            {isAdmin && (
+              <Button variant="outline" disabled={exporting} onClick={exportLog} title="Booking log for the From/To dates, or this month">
+                <Download className="h-4 w-4" /> {exporting ? 'Preparing…' : 'Export Excel'}
+              </Button>
+            )}
+            <Button onClick={() => navigate('/bookings/new')}><Plus className="h-4 w-4" /> New Booking</Button>
+          </div>
+        }
       />
 
       <Card className="p-4">

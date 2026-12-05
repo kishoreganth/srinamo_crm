@@ -495,6 +495,103 @@ async def main():
         else:
             rec("FAIL", "18 create lead", r.text[:100])
 
+        # ---------- 19. Reschedules ----------
+        gr = await new_guest("Reschedule", "9876500400")
+        r = await book(gr, [DLX4], d(100), d(101), 3, 1, amen_sel=[{"amenityId": eb["id"], "quantity": 1}])
+        rb = r.json()
+        check(r.status_code < 300 and float(rb["totalAmount"]) == 3 * 2600 + 50, "19a Book 1 day: 3 paying + 1 child + 1 extra bed = Rs 7,850", f"{rb.get('totalAmount')}")
+        r = await put(f"/bookings/{rb['id']}", {"checkIn": d(102), "checkOut": d(105)})
+        check(r.status_code == 200 and float(r.json()["totalAmount"]) == 3 * 2600 * 3 + 50 * 3,
+              "19b Reschedule to a 3-day stay re-prices package and extra bed x 3 (Rs 23,550)", f"{r.status_code} {r.json().get('totalAmount') if r.status_code == 200 else r.text[:100]}")
+        av = [x["roomNumber"] for x in (await get("/rooms/available", params={"checkIn": d(100), "checkOut": d(101)})).json()]
+        check("0055" in av, "19c Old date is free again after the reschedule")
+        av = [x["roomNumber"] for x in (await get("/rooms/available", params={"checkIn": d(103), "checkOut": d(104)})).json()]
+        check("0055" not in av, "19d New dates are blocked for that room")
+        go = await new_guest("Other", "9876500401")
+        r = await book(go, [DLX5], d(110), d(111), 2)
+        r = await put(f"/bookings/{rb['id']}", {"checkIn": d(110), "checkOut": d(111), "roomId": DLX5})
+        check(r.status_code == 409, "19e Reschedule onto a room/date someone else has is refused", f"{r.status_code}")
+        r = await put(f"/bookings/{rb['id']}", {"checkIn": d(-3), "checkOut": d(-2)})
+        check(r.status_code == 400, "19f Reception cannot reschedule into the past", f"{r.status_code}")
+        r = await put(f"/bookings/{rb['id']}", {"checkIn": d(103), "checkOut": d(103)})
+        check(r.status_code == 400, "19g Check-out same as check-in (no times) refused on edit", f"{r.status_code}")
+        r = await put(f"/bookings/{rb['id']}", {"checkIn": f"{d(103)}T00:00:00", "checkOut": f"{d(103)}T23:59:00"})
+        check(r.status_code == 200 and float(r.json()["totalAmount"]) == 3 * 2600 + 50, "19h Shorten to a same-day visit re-prices to 1 day", f"{r.status_code} {r.json().get('totalAmount') if r.status_code == 200 else r.text[:100]}")
+        r = await put(f"/bookings/{rb['id']}", {"checkIn": d(0), "checkOut": d(1)})
+        check(r.status_code == 200, "19i Guest comes early: move the stay to today", f"{r.status_code} {r.text[:100]}")
+        r = await patch(f"/bookings/{rb['id']}/status", {"status": "CHECKED_IN", "actualAdults": 3, "actualChildren": 1})
+        check(r.status_code == 200, "19j ...and check them in today", f"{r.status_code} {r.text[:100]}")
+        r = await put(f"/bookings/{rb['id']}", {"checkOut": d(3)})
+        check(r.status_code == 400, "19k A checked-in stay cannot be rescheduled (only confirmed ones)", f"{r.status_code}")
+        s19 = (await get(f"/billing/summary/{rb['id']}")).json()
+        await post("/billing/payments", {"bookingId": rb["id"], "amount": s19["balance"], "method": "UPI", "paymentType": "FINAL"})
+        r = await patch(f"/bookings/{rb['id']}/status", {"status": "CHECKED_OUT"})
+        check(r.status_code == 200, "19l Pay by UPI and check out", f"{r.status_code}")
+
+        # ---------- 20. Passwords: admin only ----------
+        users = (await get("/users", h=A)).json()
+        rec_user = next(u for u in users if u["email"] == "reception@srinamo.com")
+        admin_user = next(u for u in users if u["email"] == "admin@srinamo.com")
+        r = await post(f"/users/{rec_user['id']}/password", {"password": "newpass123"})
+        check(r.status_code == 403, "20a Reception cannot change its own password", f"{r.status_code}")
+        r = await patch(f"/users/{rec_user['id']}", {"password": "newpass123"})
+        check(r.status_code == 403, "20b ...not through the edit route either", f"{r.status_code}")
+        r = await post(f"/users/{admin_user['id']}/password", {"password": "hacked123"})
+        check(r.status_code == 403, "20c Reception cannot change the admin's password", f"{r.status_code}")
+        r = await post(f"/users/{rec_user['id']}/password", {"password": "short"}, h=A)
+        check(r.status_code == 422, "20d Password under 8 characters refused", f"{r.status_code}")
+        r = await post(f"/users/{rec_user['id']}/password", {"password": "Desk-2026!"}, h=A)
+        check(r.status_code == 200, "20e Admin sets a new reception password", f"{r.status_code}")
+        old = await c.post(f"{BASE}/auth/login", json={"email": "reception@srinamo.com", "password": "reception123"})
+        new = await c.post(f"{BASE}/auth/login", json={"email": "reception@srinamo.com", "password": "Desk-2026!"})
+        check(old.status_code == 401 and new.status_code == 200, "20f Old password no longer signs in; new one does", f"old {old.status_code} new {new.status_code}")
+        r = await c.patch(f"{BASE}/users/{rec_user['id']}/deactivate", headers=A)
+        r2 = await get("/bookings")
+        again = await c.post(f"{BASE}/auth/login", json={"email": "reception@srinamo.com", "password": "Desk-2026!"})
+        check(r.status_code == 200 and r2.status_code == 401 and again.status_code in (401, 403),
+              "20g Deactivated account is locked out at once (open session and new sign-in)", f"session {r2.status_code} login {again.status_code}")
+        r = await c.patch(f"{BASE}/users/{rec_user['id']}/activate", headers=A)
+        await post(f"/users/{rec_user['id']}/password", {"password": "reception123"}, h=A)
+        R2 = await login(c, "reception@srinamo.com", "reception123")
+        check(r.status_code == 200 and (await c.get(f"{BASE}/bookings", headers=R2)).status_code == 200, "20h Admin reactivates the account and it works again")
+        R.clear(); R.update(R2)
+        r = await post(f"/users/{admin_user['id']}/password", {"password": "admin123"}, h=A)
+        check(r.status_code == 200, "20i Admin can change their own password", f"{r.status_code}")
+
+        # ---------- 21. Excel / CSV exports ----------
+        import io as _io
+        from openpyxl import load_workbook
+        rng = {"from": d(-7), "to": d(120)}
+        for kind in ["bookings", "payments", "activity-log", "revenue", "occupancy", "food-sales", "guests"]:
+            r = await get(f"/exports/{kind}", params=rng)
+            check(r.status_code == 403, f"21 Reception cannot download {kind}", f"{r.status_code}")
+            r = await get(f"/exports/{kind}", h=A, params=rng)
+            ok = r.status_code == 200 and r.content[:2] == b"PK"
+            rows = 0
+            if ok:
+                rows = load_workbook(_io.BytesIO(r.content)).active.max_row - 1
+            check(ok, f"21 Admin downloads {kind}.xlsx", f"{r.status_code}, {rows} rows, {r.headers.get('content-disposition')}")
+        r = await get("/exports/bookings", h=A, params={**rng, "format": "csv"})
+        text_csv = r.content.decode("utf-8-sig")
+        check(r.status_code == 200 and r.content[:3] == b"\xef\xbb\xbf" and "Booking code" in text_csv, "21 Booking log as CSV (opens in Excel)", f"{r.status_code}")
+        wb = load_workbook(_io.BytesIO((await get("/exports/bookings", h=A, params=rng)).content)).active
+        header = [c.value for c in wb[1]]
+        line = next(([c.value for c in row] for row in wb.iter_rows(min_row=2) if row[1].value == "Reschedule Test"), None)
+        got = dict(zip(header, line)) if line else {}
+        check(got.get("Status") == "CHECKED_OUT" and got.get("Balance") == 0 and got.get("Days") == 1,
+              "21 Booking log row for the rescheduled guest is correct", json.dumps({k: got.get(k) for k in ("Booking code", "Check-in", "Days", "Status", "Charges", "Paid", "Balance")}, default=str))
+        log = load_workbook(_io.BytesIO((await get("/exports/activity-log", h=A, params=rng)).content)).active
+        acts = [[c.value for c in row] for row in log.iter_rows(min_row=2)]
+        code = rb["bookingCode"]
+        mine = [a[2] for a in acts if a[4] == code]
+        check(mine[:1] == ["CREATE"] and "EDIT" in mine and "CHECKED_IN" in str(acts) and any(a[1] == "Receptionist" for a in acts if a[4] == code),
+              "21 Activity log shows who created, rescheduled, checked in/out that booking", f"{code}: {mine}")
+        check(any(a[2] == "PASSWORD" for a in acts), "21 Password changes appear in the activity log")
+        r = await get("/exports/bookings", h=A, params={"from": "2026-13-01", "to": d(1)})
+        check(r.status_code == 400, "21 Bad export date gives a clear error", f"{r.status_code}")
+        r = await get("/exports/nonsense", h=A, params=rng)
+        check(r.status_code == 404, "21 Unknown export name refused", f"{r.status_code}")
+
     print("\n==== SUMMARY ====")
     for k in ("PASS", "FAIL", "NOTE"):
         print(k, sum(1 for x in results if x[0] == k))

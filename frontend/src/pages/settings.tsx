@@ -390,6 +390,37 @@ function StaffTab() {
   const [creating, setCreating] = useState(false);
   const [createFailed, setCreateFailed] = useState(false);
   const [form, setForm] = useState({ name: '', email: '', password: '', role: 'RECEPTIONIST' as StaffUser['role'] });
+  const [pwUser, setPwUser] = useState<StaffUser | null>(null);
+  const [pw, setPw] = useState({ password: '', confirm: '' });
+  const [pwSaving, setPwSaving] = useState(false);
+  const pwError = pw.password.length > 0 && pw.password.length < 8
+    ? 'At least 8 characters'
+    : pw.confirm && pw.confirm !== pw.password ? 'The two passwords do not match' : '';
+
+  const savePassword = async () => {
+    if (!pwUser) return;
+    setPwSaving(true);
+    try {
+      await api.post(`/users/${pwUser.id}/password`, { password: pw.password });
+      toast.success(`Password changed for ${pwUser.name}. Tell them the new password in person.`);
+      setPwUser(null);
+      setPw({ password: '', confirm: '' });
+    } catch (err) {
+      toast.error(errorMessage(err, 'Could not change the password'));
+    } finally {
+      setPwSaving(false);
+    }
+  };
+
+  const activate = async (id: string) => {
+    try {
+      await api.patch(`/users/${id}/activate`);
+      toast.success('Account reactivated');
+      await load();
+    } catch (err) {
+      toast.error(errorMessage(err, 'Could not reactivate'));
+    }
+  };
 
   const load = async () => {
     setLoading(true);
@@ -457,8 +488,11 @@ function StaffTab() {
                   <TableCell>{u.email}</TableCell>
                   <TableCell><Badge variant="secondary">{u.role === 'ADMIN' ? 'Admin' : 'Receptionist'}</Badge></TableCell>
                   <TableCell><Badge variant={u.isActive ? 'success' : 'outline'}>{u.isActive ? 'Active' : 'Inactive'}</Badge></TableCell>
-                  <TableCell>
-                    {u.isActive && <Button size="sm" variant="ghost" onClick={() => deactivate(u.id)}>Deactivate</Button>}
+                  <TableCell className="text-right space-x-1 whitespace-nowrap">
+                    <Button size="sm" variant="outline" onClick={() => { setPw({ password: '', confirm: '' }); setPwUser(u); }}>Set password</Button>
+                    {u.isActive
+                      ? <Button size="sm" variant="ghost" onClick={() => deactivate(u.id)}>Deactivate</Button>
+                      : <Button size="sm" variant="ghost" onClick={() => activate(u.id)}>Reactivate</Button>}
                   </TableCell>
                 </TableRow>
               ))}
@@ -472,7 +506,11 @@ function StaffTab() {
           <div className="space-y-3">
             <div className="space-y-1"><Label>Name</Label><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
             <div className="space-y-1"><Label>Email</Label><Input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
-            <div className="space-y-1"><Label>Password</Label><Input type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} /></div>
+            <div className="space-y-1">
+              <Label>Password</Label>
+              <Input type="password" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+              <p className="text-xs text-muted">At least 8 characters. Only an admin can change it later.</p>
+            </div>
             <div className="space-y-1">
               <Label>Role</Label>
               <Select value={form.role} onValueChange={(role) => setForm({ ...form, role: role as StaffUser['role'] })}>
@@ -486,7 +524,22 @@ function StaffTab() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
-            <AsyncButton pending={creating} failed={createFailed} disabled={!form.name || !form.email || !form.password} onClick={create}>Create</AsyncButton>
+            <AsyncButton pending={creating} failed={createFailed} disabled={!form.name || !form.email || form.password.length < 8} onClick={create}>Create</AsyncButton>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={!!pwUser} onOpenChange={(value) => { if (!value) setPwUser(null); }}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>Set password for {pwUser?.name}</DialogTitle></DialogHeader>
+          <div className="space-y-3">
+            <p className="text-sm text-muted">{pwUser?.email}. The old password no longer signs in. To lock someone out at once, use Deactivate.</p>
+            <div className="space-y-1"><Label>New password</Label><Input type="password" autoComplete="new-password" value={pw.password} onChange={(e) => setPw({ ...pw, password: e.target.value })} /></div>
+            <div className="space-y-1"><Label>Type it again</Label><Input type="password" autoComplete="new-password" value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} /></div>
+            {pwError && <p className="text-xs text-danger">{pwError}</p>}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPwUser(null)}>Cancel</Button>
+            <AsyncButton pending={pwSaving} failed={false} disabled={pw.password.length < 8 || pw.password !== pw.confirm} onClick={savePassword}>Save password</AsyncButton>
           </DialogFooter>
         </DialogContent>
       </Dialog>
