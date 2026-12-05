@@ -1,10 +1,11 @@
 import { useBookingRules } from '@/hooks/usePackages';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { navigate } from '@/lib/navigate';
-import { useBooking, useUpdateBookingStatus, useCancelBooking } from '@/hooks/useBookings';
+import { useBooking, useUpdateBookingStatus, useCancelBooking, useUpdateBooking } from '@/hooks/useBookings';
+import { useAvailableRooms } from '@/hooks/useRooms';
 import { useFolioItems, usePayments, useAddFolioItem, useRecordPayment } from '@/hooks/useBilling';
-import { formatCurrency, formatDate, formatDateTime, folioLineTotal, getStatusColor, getDaysBetween } from '@/lib/utils';
+import { formatCurrency, formatDate, formatDateTime, folioLineTotal, getStatusColor, getDaysBetween, formatStayDate } from '@/lib/utils';
 import { openPrivateFile } from '@/lib/files';
 import { displayPhone } from '@/lib/country-codes';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
@@ -19,7 +20,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { Separator } from '@/components/ui/separator';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
-  ArrowLeft, User, BedDouble, Calendar, CreditCard, Plus, LogIn, LogOut as LogOutIcon, X as XIcon, Users, Upload, AlertTriangle,
+  ArrowLeft, User, BedDouble, Calendar, CreditCard, Plus, LogIn, LogOut as LogOutIcon, X as XIcon, Users, Upload, AlertTriangle, Pencil,
 } from 'lucide-react';
 import type { FolioCategory, PaymentMethod } from '@/types';
 import api from '@/lib/api';
@@ -64,6 +65,59 @@ export default function BookingDetailPage({ bookingId }: Props) {
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('CASH');
   const [paymentRef, setPaymentRef] = useState('');
   const [cancelOpen, setCancelOpen] = useState(false);
+  // Set when the payment dialog was opened from the check-out warning: once the
+  // payment saves, the guest is checked out and both dialogs are closed.
+  const [checkoutAfterPay, setCheckoutAfterPay] = useState(false);
+  const [showEdit, setShowEdit] = useState(false);
+  const [editIn, setEditIn] = useState('');
+  const [editOut, setEditOut] = useState('');
+  const [editRoomId, setEditRoomId] = useState('');
+  const [editAdults, setEditAdults] = useState(1);
+  const [editChildren, setEditChildren] = useState(0);
+  const [editNotes, setEditNotes] = useState('');
+  const updateBooking = useUpdateBooking();
+  const editSameDay = !!editIn && editIn === editOut;
+  const editDatesOk = !!editIn && !!editOut && editOut >= editIn;
+  const { data: freeRooms } = useAvailableRooms(
+    showEdit && editDatesOk ? (editSameDay ? `${editIn}T00:00:00` : editIn) : undefined,
+    showEdit && editDatesOk ? (editSameDay ? `${editOut}T23:59:00` : editOut) : undefined,
+  );
+
+  // Links from the dashboard open a dialog straight away: ?do=checkin|checkout|pay|edit
+  const [handledAction, setHandledAction] = useState(false);
+  useEffect(() => {
+    if (!booking || handledAction) return;
+    setHandledAction(true);
+    const action = new URLSearchParams(window.location.search).get('do');
+    if (!action) return;
+    window.history.replaceState({}, '', window.location.pathname);
+    const owed = Number(booking.totalAmount || 0) - Number(booking.paidAmount || 0);
+    if (action === 'checkin' && booking.status === 'CONFIRMED') {
+      setCheckInAdults(booking.adults || 1);
+      setCheckInChildren(booking.children || 0);
+      setShowCheckIn(true);
+    } else if (action === 'checkout' && booking.status === 'CHECKED_IN') {
+      if (owed !== 0) setShowCheckoutWarning(true);
+      else setShowCheckoutConfirm(true);
+    } else if (action === 'pay') {
+      setPaymentAmount(owed > 0 ? String(owed) : '');
+      setShowPayment(true);
+    } else if (action === 'edit' && booking.status === 'CONFIRMED') {
+      openEditFor(booking);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [booking, handledAction]);
+  const [showCheckoutConfirm, setShowCheckoutConfirm] = useState(false);
+
+  function openEditFor(b: NonNullable<typeof booking>) {
+    setEditIn(String(b.checkIn).slice(0, 10));
+    setEditOut(String(b.checkOut).slice(0, 10));
+    setEditRoomId(b.roomId);
+    setEditAdults(b.adults);
+    setEditChildren(b.children);
+    setEditNotes(b.specialRequests || '');
+    setShowEdit(true);
+  }
 
   if (isLoading) {
     return (
@@ -156,13 +210,14 @@ export default function BookingDetailPage({ bookingId }: Props) {
     if (balance !== 0) {
       setShowCheckoutWarning(true);
     } else {
-      performCheckout();
+      setShowCheckoutConfirm(true);
     }
   };
 
   // force: admin override to check out while money is still owed.
   const performCheckout = (force = false) => {
     setShowCheckoutWarning(false);
+    setShowCheckoutConfirm(false);
     updateStatus.mutate(
       { id: bookingId, status: 'CHECKED_OUT', force: force || undefined },
       {
@@ -211,20 +266,70 @@ export default function BookingDetailPage({ bookingId }: Props) {
     );
   };
 
+  const openPayment = (thenCheckOut = false) => {
+    setPaymentAmount(balance > 0 ? String(balance) : '');
+    setPaymentRef('');
+    setCheckoutAfterPay(thenCheckOut);
+    setShowCheckoutWarning(false);
+    setShowPayment(true);
+  };
+
   const handleRecordPayment = () => {
-    if (!paymentAmount) return;
+    const amount = parseFloat(paymentAmount);
+    if (!amount || amount <= 0) {
+      toast.error('Enter the amount received');
+      return;
+    }
     recordPayment.mutate(
-      { bookingId, amount: parseFloat(paymentAmount), method: paymentMethod, transactionId: paymentRef || undefined },
+      { bookingId, amount, method: paymentMethod, transactionId: paymentRef || undefined },
       {
         onSuccess: () => {
-          toast.success('Payment recorded');
           setShowPayment(false);
           setPaymentAmount('');
           setPaymentRef('');
+          // Paid in full from the check-out warning: finish the check-out too.
+          if (checkoutAfterPay && amount >= balance) {
+            setCheckoutAfterPay(false);
+            toast.success(`${formatCurrency(amount)} received`);
+            performCheckout();
+          } else {
+            setCheckoutAfterPay(false);
+            toast.success(`Payment of ${formatCurrency(amount)} recorded`);
+          }
         },
         onError: (err) => toast.error(errorMessage(err, 'Failed to record payment')),
       }
     );
+  };
+
+  const handleSaveEdit = () => {
+    if (!booking) return;
+    if (!editDatesOk) {
+      toast.error('Check-out must be on or after check-in');
+      return;
+    }
+    const origIn = String(booking.checkIn).slice(0, 10);
+    const origOut = String(booking.checkOut).slice(0, 10);
+    const body: Parameters<typeof updateBooking.mutate>[0] = { id: bookingId };
+    if (editIn !== origIn || editOut !== origOut) {
+      body.checkIn = editSameDay ? `${editIn}T00:00:00` : editIn;
+      body.checkOut = editSameDay ? `${editOut}T23:59:00` : editOut;
+    }
+    if (editRoomId && editRoomId !== booking.roomId) body.roomId = editRoomId;
+    if (editAdults !== booking.adults) body.adults = editAdults;
+    if (editChildren !== booking.children) body.children = editChildren;
+    if (editNotes !== (booking.specialRequests || '')) body.specialRequests = editNotes;
+    if (Object.keys(body).length === 1) {
+      setShowEdit(false);
+      return;
+    }
+    updateBooking.mutate(body, {
+      onSuccess: () => {
+        toast.success('Booking updated');
+        setShowEdit(false);
+      },
+      onError: (err) => toast.error(errorMessage(err, 'Could not update the booking')),
+    });
   };
 
   return (
@@ -240,6 +345,12 @@ export default function BookingDetailPage({ bookingId }: Props) {
           </div>
         </div>
         <div className="flex gap-2">
+          {booking.status === 'CONFIRMED' && (
+            <Button variant="outline" onClick={() => openEditFor(booking)}>
+              <Pencil className="h-4 w-4 mr-1" />
+              Edit
+            </Button>
+          )}
           {booking.status === 'CONFIRMED' && (
             <Button onClick={handleCheckInClick} disabled={updateStatus.isPending}>
               <LogIn className="h-4 w-4 mr-1" />
@@ -296,7 +407,9 @@ export default function BookingDetailPage({ bookingId }: Props) {
             </div>
             <div>
               <p className="text-sm text-muted">Guest</p>
-              <p className="font-medium">{booking.guest?.firstName} {booking.guest?.lastName}</p>
+              <button type="button" className="font-medium text-left hover:text-accent hover:underline" onClick={() => navigate(`/guests/${booking.guestId}`)}>
+                {booking.guest?.firstName} {booking.guest?.lastName}
+              </button>
               <p className="text-sm text-muted">{booking.guest?.phone ? displayPhone(booking.guest.phone) : ''}</p>
               <p className="text-sm text-muted">{booking.guest?.email}</p>
             </div>
@@ -329,7 +442,7 @@ export default function BookingDetailPage({ bookingId }: Props) {
             </div>
             <div>
               <p className="text-sm text-muted">Stay</p>
-              <p className="font-medium">{formatDate(booking.checkIn)} - {formatDate(booking.checkOut)}</p>
+              <p className="font-medium">{formatStayDate(booking.checkIn)}{formatStayDate(booking.checkIn) === formatStayDate(booking.checkOut) ? '' : ` - ${formatStayDate(booking.checkOut)}`}</p>
               {booking.package && (
                 <p className="text-sm text-muted">
                   {booking.package.startsAt}–{booking.package.endsAt} · {formatCurrency(Number(booking.package.pricePerPerson))} per person
@@ -338,7 +451,7 @@ export default function BookingDetailPage({ bookingId }: Props) {
               <p className="text-sm text-muted">
                 {booking.package
                   ? 'Day package'
-                  : formatDate(booking.checkIn) === formatDate(booking.checkOut)
+                  : formatStayDate(booking.checkIn) === formatStayDate(booking.checkOut)
                     ? 'Day visit'
                     : `${nights} night${nights > 1 ? 's' : ''}`}
                 {(() => {
@@ -416,7 +529,7 @@ export default function BookingDetailPage({ bookingId }: Props) {
               <Plus className="h-4 w-4 mr-1" />
               Add Charge
             </Button>
-            <Button size="sm" onClick={() => setShowPayment(true)}>
+            <Button size="sm" onClick={() => openPayment(false)}>
               <CreditCard className="h-4 w-4 mr-1" />
               Record Payment
             </Button>
@@ -570,10 +683,10 @@ export default function BookingDetailPage({ bookingId }: Props) {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={showPayment} onOpenChange={setShowPayment}>
+      <Dialog open={showPayment} onOpenChange={(open) => { setShowPayment(open); if (!open) setCheckoutAfterPay(false); }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Record Payment</DialogTitle>
+            <DialogTitle>{checkoutAfterPay ? 'Collect payment and check out' : 'Record Payment'}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
             <div className="space-y-2">
@@ -584,6 +697,7 @@ export default function BookingDetailPage({ bookingId }: Props) {
                 onChange={(e) => setPaymentAmount(e.target.value)}
                 placeholder={balance.toString()}
               />
+              {balance > 0 && <p className="text-xs text-muted">Balance due {formatCurrency(balance)}</p>}
             </div>
             <div className="space-y-2">
               <Label>Payment Method</Label>
@@ -603,9 +717,9 @@ export default function BookingDetailPage({ bookingId }: Props) {
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowPayment(false)}>Cancel</Button>
-            <AsyncButton onClick={handleRecordPayment} pending={recordPayment.isPending} failed={recordPayment.isError}>
-              Record Payment
+            <Button variant="outline" onClick={() => { setShowPayment(false); setCheckoutAfterPay(false); }}>Cancel</Button>
+            <AsyncButton onClick={handleRecordPayment} pending={recordPayment.isPending || updateStatus.isPending} failed={recordPayment.isError}>
+              {checkoutAfterPay ? 'Record & check out' : 'Record Payment'}
             </AsyncButton>
           </DialogFooter>
         </DialogContent>
@@ -695,8 +809,8 @@ export default function BookingDetailPage({ bookingId }: Props) {
           <DialogFooter className="gap-2">
             <Button variant="outline" onClick={() => setShowCheckoutWarning(false)}>Cancel</Button>
             {balance > 0 && (
-              <Button variant="outline" onClick={() => { setShowCheckoutWarning(false); setShowPayment(true); }}>
-                <CreditCard className="h-4 w-4 mr-1" /> Settle Balance
+              <Button onClick={() => openPayment(true)}>
+                <CreditCard className="h-4 w-4 mr-1" /> Collect {formatCurrency(balance)} &amp; check out
               </Button>
             )}
             {(balance < 0 || isAdmin) && (
@@ -707,6 +821,77 @@ export default function BookingDetailPage({ bookingId }: Props) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <ConfirmDialog
+        open={showCheckoutConfirm}
+        onOpenChange={setShowCheckoutConfirm}
+        title="Check out this guest?"
+        description="The bill is settled. The room goes to housekeeping for cleaning."
+        confirmLabel="Check out"
+        pending={updateStatus.isPending}
+        onConfirm={() => performCheckout()}
+      />
+
+      <Dialog open={showEdit} onOpenChange={setShowEdit}>
+        <DialogContent withDescription>
+          <DialogHeader>
+            <DialogTitle>Edit booking &mdash; {booking.bookingCode}</DialogTitle>
+            <DialogDescription>Change the dates, room or number of people. The bill is re-priced automatically.</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label>Check-in</Label>
+                <Input type="date" value={editIn} onChange={(e) => { setEditIn(e.target.value); if (editOut < e.target.value) setEditOut(e.target.value); }} />
+              </div>
+              <div className="space-y-2">
+                <Label>Check-out</Label>
+                <Input type="date" value={editOut} min={editIn} onChange={(e) => setEditOut(e.target.value)} />
+              </div>
+            </div>
+            <p className="text-xs text-muted">
+              {editDatesOk ? (editSameDay ? 'Same-day visit (1 day)' : `${getDaysBetween(editIn, editOut)} day${getDaysBetween(editIn, editOut) > 1 ? 's' : ''}`) : 'Check-out must be on or after check-in'}
+            </p>
+            <div className="space-y-2">
+              <Label>Room{(booking.rooms?.length ?? 0) > 1 ? ' (first room)' : ''}</Label>
+              <Select value={editRoomId} onValueChange={setEditRoomId}>
+                <SelectTrigger><SelectValue placeholder="Choose a room" /></SelectTrigger>
+                <SelectContent>
+                  {[
+                    ...(booking.rooms?.length ? booking.rooms : booking.room ? [booking.room] : []),
+                    ...(freeRooms ?? []).filter((r) => !(booking.rooms ?? []).some((own) => own.id === r.id) && r.id !== booking.roomId),
+                  ].map((r) => (
+                    <SelectItem key={r.id} value={r.id}>
+                      {r.roomNumber}{r.roomType?.name ? ` · ${r.roomType.name}` : ''}{r.id === booking.roomId ? ' (current)' : ''}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted">Only rooms free on the new dates are listed.</p>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-2">
+                <Label>Paying guests</Label>
+                <Input type="number" min={0} value={editAdults} onChange={(e) => setEditAdults(Math.max(0, parseInt(e.target.value) || 0))} />
+              </div>
+              <div className="space-y-2">
+                <Label>Children under {freeAge} (free)</Label>
+                <Input type="number" min={0} value={editChildren} onChange={(e) => setEditChildren(Math.max(0, parseInt(e.target.value) || 0))} />
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label>Notes / special requests</Label>
+              <Input value={editNotes} onChange={(e) => setEditNotes(e.target.value)} />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowEdit(false)}>Cancel</Button>
+            <AsyncButton onClick={handleSaveEdit} pending={updateBooking.isPending} failed={updateBooking.isError} disabled={!editDatesOk}>
+              Save changes
+            </AsyncButton>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <ConfirmDialog
         open={cancelOpen}
         onOpenChange={setCancelOpen}

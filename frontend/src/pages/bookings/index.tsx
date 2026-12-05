@@ -17,7 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { CountUp } from '@/components/motion/count-up';
 import { useBookings } from '@/hooks/useBookings';
 import { useBulkReview, type BulkReviewResult } from '@/hooks/useCrm';
-import { formatCurrency, formatDate, getStatusColor } from '@/lib/utils';
+import { formatCurrency, formatDate, getStatusColor, formatStayDate } from '@/lib/utils';
 import { navigate } from '@/lib/navigate';
 import { useAuthStore } from '@/stores/auth.store';
 import { errorMessage } from '@/lib/errors';
@@ -34,10 +34,12 @@ const SKIP_LABELS: Record<string, string> = {
 
 export default function BookingsPage() {
   const [page, setPage] = useState(1);
-  const [status, setStatus] = useState('ALL');
+  // Dashboard links can preset the filters: /bookings?status=CONFIRMED&from=...&to=...
+  const [initial] = useState(() => new URLSearchParams(window.location.search));
+  const [status, setStatus] = useState(initial.get('status') || 'ALL');
   const [search, setSearch] = useState('');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
+  const [from, setFrom] = useState(initial.get('from') || '');
+  const [to, setTo] = useState(initial.get('to') || '');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [resend, setResend] = useState(false);
   const [summary, setSummary] = useState<BulkReviewResult[] | null>(null);
@@ -242,8 +244,8 @@ export default function BookingsPage() {
               </TableHeader>
               <TableBody>
                 {rows.map((b) => (
-                  <TableRow key={b.id} data-state={selected.has(b.id) ? 'selected' : undefined}>
-                    <TableCell>
+                  <TableRow key={b.id} data-state={selected.has(b.id) ? 'selected' : undefined} className="cursor-pointer" onClick={() => navigate(`/bookings/${b.id}`)}>
+                    <TableCell onClick={(e) => e.stopPropagation()}>
                       <input
                         type="checkbox"
                         className="h-4 w-4 accent-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
@@ -255,8 +257,8 @@ export default function BookingsPage() {
                     <TableCell className="font-mono text-sm">{b.bookingCode}</TableCell>
                     <TableCell>{b.guest?.firstName} {b.guest?.lastName}</TableCell>
                     <TableCell>{b.room?.roomNumber}</TableCell>
-                    <TableCell>{formatDate(b.checkIn)}</TableCell>
-                    <TableCell>{formatDate(b.checkOut)}</TableCell>
+                    <TableCell>{formatStayDate(b.checkIn)}</TableCell>
+                    <TableCell>{formatStayDate(b.checkOut)}</TableCell>
                     <TableCell>
                       <Badge className={getStatusColor(b.status)}>{b.status.replace('_', ' ')}</Badge>
                     </TableCell>

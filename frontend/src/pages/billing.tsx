@@ -6,7 +6,7 @@ import {
   useFolio, usePayments,
   useAddFolioItem, useRecordPayment, useRecordRefund, useGenerateInvoice,
 } from '@/hooks/useBilling';
-import { formatCurrency, formatDate, formatDateTime, folioLineTotal, getStatusColor, getDaysBetween } from '@/lib/utils';
+import { formatCurrency, formatDate, formatDateTime, folioLineTotal, getStatusColor, getDaysBetween, formatStayDate } from '@/lib/utils';
 import { openPrivateFile } from '@/lib/files';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -232,7 +232,7 @@ export default function BillingPage({ bookingId }: Props) {
         <Separator orientation="vertical" className="h-10" />
         <div>
           <p className="text-sm text-muted">Stay</p>
-          <p className="font-medium">{formatDate(booking.checkIn)} - {formatDate(booking.checkOut)}</p>
+          <p className="font-medium">{formatStayDate(booking.checkIn)}{formatStayDate(booking.checkIn) === formatStayDate(booking.checkOut) ? '' : ` - ${formatStayDate(booking.checkOut)}`}</p>
         </div>
       </div>
 

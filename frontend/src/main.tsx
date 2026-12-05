@@ -1,6 +1,6 @@
 import React, { Component, type ReactNode, type ErrorInfo } from 'react';
 import ReactDOM from 'react-dom/client';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'sonner';
 import App from './App';
 import './index.css';
@@ -52,7 +52,15 @@ function ThemedToaster() {
   return <Toaster className="motion-toaster" theme={mode === 'system' ? 'system' : mode} position="top-right" richColors closeButton />;
 }
 
-const queryClient = new QueryClient({
+// After any successful save (payment, check-in/out, cancel, edit...) every
+// screen on view refetches, so the dashboard, lists, rooms and bills never show
+// stale numbers. Screens not on view are only marked stale and refetch when opened.
+const queryClient: QueryClient = new QueryClient({
+  mutationCache: new MutationCache({
+    onSuccess: () => {
+      queryClient.invalidateQueries();
+    },
+  }),
   defaultOptions: {
     queries: {
       staleTime: 30_000,
