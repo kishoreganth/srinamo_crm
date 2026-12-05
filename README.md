@@ -20,11 +20,10 @@ cp .env.example .env
 docker-compose up -d
 
 # 4. Wait for services to be healthy (~30 seconds), then run migrations + seed
-docker-compose exec backend python -m prisma migrate dev --name init
-docker-compose exec backend python seed.py
+# The backend creates the tables and seeds itself on first start.
 ```
 
-**Done. Open http://localhost in your browser.**
+**Done. Open http://localhost:8088 in your browser.**
 
 ### Option 2: Docker for DB/Redis + Local Dev (recommended for development)
 
@@ -81,7 +80,7 @@ npm run dev
 | Frontend | http://localhost:5173 | React PMS Dashboard |
 | Backend API | http://localhost:3000/api | FastAPI REST API |
 | API Docs | http://localhost:3000/docs | Swagger UI (auto-generated) |
-| Nginx | http://localhost | Reverse proxy (production) |
+| Nginx | http://localhost:8088 | Reverse proxy (production) |
 | n8n | http://localhost:5678 | WhatsApp automation workflows |
 | MinIO Console | http://localhost:9001 | File storage admin |
 | PostgreSQL | localhost:5432 | Database |
@@ -116,6 +115,32 @@ docker-compose down -v
 A fresh database is created by `python seed.py`: it runs `create_all`, then stamps Alembic at head only when `alembic_version` is missing or empty. An existing database is updated with `alembic upgrade head` only. Do not stamp a database that already has a version row.
 
 New schema changes are new revisions after `003_partner_geo`. Do not edit `001`, `002`, or `003`. Every revision includes `downgrade()`.
+
+## Upgrading the server
+
+When a release adds a database migration (this one adds `008_pricing_config`), run the migration once before starting the new backend:
+
+```bash
+git pull
+docker compose build backend worker
+docker compose run --rm backend python -m alembic upgrade head
+docker compose up -d
+```
+
+If you skip the migration, the backend stops at start-up and prints the exact command to run. Take a backup first (see below).
+
+## Pricing rules
+
+- A booking is charged **day package price x paying guests x days**. 10 Dec to 12 Dec is 2 days; a same-day visit is 1 day.
+- Children below the free age (Settings > Resort Info, default 5) are free. From that age they pay the adult rate.
+- Add-ons: *Flat* = price x quantity, *Per person* = price x people, *Per unit per day* = price x quantity x days (extra bedding, Rs 50). An add-on with *Stock per day* (extra bedding: 40) is refused once that day's stock is used.
+- Admin changes packages, add-ons, durations and stock in Settings. Restarting the backend never resets them.
+- Cancelled and no-show bookings owe nothing unless an admin adds a *Cancellation fee* line; any advance above that is refunded by an admin.
+- Reception cannot check out a guest who still owes money, cannot take more than the bill, and cannot check in a stay before its start date. An admin can override the check-out.
+
+## Tests
+
+`pytest` creates rooms, guests and bookings in the database it runs against. Run it only against a throw-away database, for example a separate Compose project: `docker compose -p srinamo_test up -d`, then `docker compose -p srinamo_test exec backend python -m pytest`. Never run it against the live database.
 
 ## Backup
 

@@ -39,12 +39,12 @@ def write_invoice_pdf(invoice, booking) -> str:
     pdf.line(48, y, width - 48, y)
     y -= 16
     pdf.setFont("Helvetica", 10)
+    from app.services.folio import is_charged, line_total
     for item in booking.folioItems or []:
-        category = (item.category or "").upper()
-        if category in ("TAX", "CANCELLED"):
+        if not is_charged(item, booking.status):
             continue
-        qty = int(item.quantity or 1)
-        line = Decimal(str(item.amount or 0)) * (qty if qty > 0 else 1)
+        qty = 1 if item.quantity is None else int(item.quantity)
+        line = line_total(item.amount, item.quantity)
         label = item.description
         if qty > 1:
             label = f"{label}  x{qty}"

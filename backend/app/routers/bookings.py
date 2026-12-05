@@ -19,6 +19,9 @@ from app.serialize import row_to_dict
 from app.validation import Adults, Children, Quantity, is_admin, parse_datetime, today_ist
 from app.services.folio import sync_booking_total
 from app.services.inventory import EXTRA_BEDDING_NAME, beds_in_rooms, booking_capacity, check_capacity
+from app.services.pricing import (
+    amenity_description, amenity_units, check_amenity_stock, package_description, reprice_booking, stay_days,
+)
 import math
 
 
@@ -76,6 +79,8 @@ class UpdateBookingStatusRequest(BaseModel):
     actualChildren: Optional[Children] = None
     primaryIdDocumentUrl: Optional[str] = None
     companions: Optional[list[CompanionData]] = None
+    # Admin only: check out although money is still owed.
+    force: bool = False
 
 
 class UpdateBookingRequest(BaseModel):
@@ -128,8 +133,20 @@ async def _calculate_price(db: AsyncSession, room_type_id: str, check_in: dateti
     return total
 
 
+def _naive(value: datetime) -> datetime:
+    """Stay dates are compared as plain resort-calendar times (stored as UTC midnight)."""
+    if value.tzinfo is not None:
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
+    return value
+
+
 async def _generate_booking_code(db: AsyncSession) -> str:
-    date_str = datetime.now(timezone.utc).strftime("%Y%m%d")
+    # Two desks saving at the same moment would read the same last code. The
+    # lock is held until this transaction commits, so the next one sees it.
+    from sqlalchemy import text
+    from app.validation import IST
+    await db.execute(text("SELECT pg_advisory_xact_lock(842017)"))
+    date_str = datetime.now(IST).strftime("%Y%m%d")
     prefix = f"SNF-{date_str}"
     result = await db.execute(
         select(Booking).where(Booking.bookingCode.startswith(prefix)).order_by(Booking.bookingCode.desc()).limit(1)
@@ -188,29 +205,31 @@ async def _enqueue_booking_message(db, booking, template_key: str, user_id=None)
         pass
 
 
-async def _reprice_package(db, booking, paying: int) -> None:
-    """Make the PACKAGE folio line match the paying head count, then resync the total."""
-    line = (
-        await db.execute(select(FolioItem).where(FolioItem.bookingId == booking.id, FolioItem.category == "PACKAGE"))
-    ).scalars().first()
-    if line is not None and paying != (line.quantity or 0):
-        package = await db.get(DayPackage, booking.packageId) if booking.packageId else None
-        name = package.name if package else "Day package"
-        line.quantity = max(paying, 0)
-        line.description = f"{name} · {paying} paying guest{'s' if paying != 1 else ''}"
-    await sync_booking_total(db, booking.id)
+async def _commit_booking(db) -> None:
+    """Commit; a clash caught by the database overlap guard is a 409, not a crash."""
+    from sqlalchemy.exc import IntegrityError
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        if "booking_no_overlap" in str(exc.orig):
+            raise HTTPException(409, "Room is not available for the selected dates")
+        raise
 
 
 @router.post("")
 async def create_booking(body: CreateBookingRequest, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    ci = parse_datetime(body.checkIn, "Check-in")
-    co = parse_datetime(body.checkOut, "Check-out")
+    ci = _naive(parse_datetime(body.checkIn, "Check-in"))
+    co = _naive(parse_datetime(body.checkOut, "Check-out"))
     if ci >= co:
         raise HTTPException(400, "Check-out must be after check-in")
     if ci.date() < today_ist() and not is_admin(user):
         raise HTTPException(400, "Check-in date is in the past. Ask an admin to record a past stay.")
     if body.adults + body.children < 1:
         raise HTTPException(400, "Enter at least one person")
+    guest = await db.get(Guest, body.guestId)
+    if not guest or guest.deletedAt is not None:
+        raise HTTPException(404, "Guest not found")
 
     from app.services.inventory import allocate_room
     from app.services.commission import accrue_commission
@@ -232,8 +251,9 @@ async def create_booking(body: CreateBookingRequest, user=Depends(get_current_us
     for rid in room_ids:
         rooms.append(await allocate_room(db, rid, ci, co))
 
+    days = stay_days(ci, co)
     paying = max(body.adults, 0)
-    total_amount = Decimal(str(package.pricePerPerson)) * paying
+    total_amount = Decimal(str(package.pricePerPerson)) * paying * days
 
     picks: dict[str, int] = {}
     for pick in body.amenitySelections or []:
@@ -253,9 +273,10 @@ async def create_booking(body: CreateBookingRequest, user=Depends(get_current_us
             amenity = by_id[amenity_id]
             if amenity.included:
                 continue
+            await check_amenity_stock(db, amenity, qty, ci, co)
             amenities.append(amenity)
             amenity_qty[amenity.id] = qty
-            total_amount += Decimal(str(amenity.price or 0)) * qty
+            total_amount += Decimal(str(amenity.price or 0)) * amenity_units(amenity, qty, days)
     extra_beds = sum(qty for aid, qty in amenity_qty.items() if any(a.id == aid and a.name == EXTRA_BEDDING_NAME for a in amenities))
     check_capacity(body.adults + body.children, beds_in_rooms(rooms), extra_beds)
 
@@ -300,27 +321,30 @@ async def create_booking(body: CreateBookingRequest, user=Depends(get_current_us
             quantity=amenity_qty.get(amenity.id, 1),
         ))
 
-    folio = FolioItem(
+    db.add(FolioItem(
         bookingId=booking.id,
-        description=f"{package.name} · {paying} paying guest{'s' if paying != 1 else ''}",
+        description=package_description(package.name, paying, days),
         category="PACKAGE",
         amount=package.pricePerPerson,
-        quantity=paying,
-    )
-    db.add(folio)
+        quantity=paying * days,
+        refType="PACKAGE",
+        refId=package.id,
+    ))
     for amenity in amenities:
         qty = amenity_qty.get(amenity.id, 1)
         unit = Decimal(str(amenity.price or 0))
         if unit > 0:
             db.add(FolioItem(
                 bookingId=booking.id,
-                description=amenity.name,
+                description=amenity_description(amenity, qty, days),
                 category="AMENITY",
                 amount=unit,
-                quantity=qty,
+                quantity=amenity_units(amenity, qty, days),
+                refType="AMENITY",
+                refId=amenity.id,
             ))
     await accrue_commission(db, partner_id=body.partnerId, base_amount=total_amount, booking_id=booking.id)
-    await db.commit()
+    await _commit_booking(db)
     await db.refresh(booking)
 
     await _enqueue_booking_message(db, booking, "booking-confirmed", getattr(user, "id", None))
@@ -385,7 +409,8 @@ async def get_bookings(
 
 @router.get("/today")
 async def get_today_bookings(user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    # Stay dates are stored as midnight of the resort's (IST) calendar day.
+    today = datetime.combine(today_ist(), datetime.min.time())
     tomorrow = today + timedelta(days=1)
 
     arrivals_q = await db.execute(
@@ -484,6 +509,10 @@ async def get_booking(id: str, user=Depends(get_current_user), db: AsyncSession 
     return data
 
 
+def _status_text(value) -> str:
+    return value.value if hasattr(value, "value") else str(value)
+
+
 @router.patch("/{id}/status")
 async def update_booking_status(id: str, body: UpdateBookingStatusRequest, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     result = await db.execute(
@@ -493,20 +522,35 @@ async def update_booking_status(id: str, body: UpdateBookingStatusRequest, user=
     if not booking:
         raise HTTPException(404, "Booking not found")
 
-    allowed = ALLOWED_TRANSITIONS.get(booking.status, [])
+    current = _status_text(booking.status)
+    allowed = ALLOWED_TRANSITIONS.get(current, [])
     if body.status not in allowed:
-        current = booking.status.value if hasattr(booking.status, "value") else booking.status
         raise HTTPException(400, f"Cannot change a {current.replace('_', ' ').lower()} booking to {body.status.value.replace('_', ' ').lower()}")
+
+    today = today_ist()
+    if body.status in ("CHECKED_IN", "NO_SHOW") and booking.checkIn.date() > today:
+        raise HTTPException(
+            400,
+            f"This stay starts on {booking.checkIn.strftime('%d %b %Y')}. Change the dates first to check in or mark a no-show today.",
+        )
+    if body.status == "CHECKED_IN" and booking.checkOut.date() < today and not is_admin(user):
+        raise HTTPException(400, "This stay has already ended. Ask an admin to record it.")
+    if body.status == "CHECKED_OUT":
+        from app.services.folio import balance_due
+        due = await balance_due(db, booking.id)
+        if due > 0 and not (body.force and is_admin(user)):
+            who = "" if is_admin(user) else " An admin can override."
+            raise HTTPException(400, f"₹{due:,.2f} is still due. Settle the bill before check-out.{who}")
 
     booking.status = body.status
     await db.flush()
     from app.services.audit import record_audit
-    await record_audit(db, user_id=getattr(user, "id", None), action="STATUS", entity="Booking", entity_id=booking.id, detail=body.status)
+    detail = body.status.value + (" (forced with balance due)" if body.status == "CHECKED_OUT" and body.force else "")
+    await record_audit(db, user_id=getattr(user, "id", None), action="STATUS", entity="Booking", entity_id=booking.id, detail=detail)
 
     if body.status == "CHECKED_IN":
-        role = user.role.value if hasattr(user.role, "value") else str(user.role)
-        if role != "ADMIN" and (body.primaryIdDocumentUrl or any(c.idDocumentUrl for c in body.companions or [])):
-            raise HTTPException(403, "Reception cannot attach ID documents after a booking is saved")
+        # Check-in is when the desk collects ID, so reception may attach it here.
+        # Viewing it later stays admin-only (upload router).
         if body.actualAdults is not None or body.actualChildren is not None:
             adults = body.actualAdults if body.actualAdults is not None else (booking.adults or 0)
             children = body.actualChildren if body.actualChildren is not None else (booking.children or 0)
@@ -516,7 +560,7 @@ async def update_booking_status(id: str, body: UpdateBookingStatusRequest, user=
             check_capacity(adults + children, beds, extra_beds)
             booking.actualAdults = adults
             booking.actualChildren = children
-            await _reprice_package(db, booking, adults)
+            await reprice_booking(db, booking)
 
         if body.primaryIdDocumentUrl:
             guest = await db.get(Guest, booking.guestId)
@@ -548,19 +592,23 @@ async def update_booking_status(id: str, body: UpdateBookingStatusRequest, user=
         await db.refresh(booking)
         await _enqueue_booking_message(db, booking, "review-ask", getattr(user, "id", None))
 
-    elif body.status == "CANCELLED":
-        await _set_booking_rooms_status(db, booking, "AVAILABLE")
-        already = await db.execute(
-            select(FolioItem).where(FolioItem.bookingId == booking.id, FolioItem.category == "CANCELLED")
-        )
-        if already.scalar_one_or_none() is None:
-            db.add(FolioItem(
-                bookingId=booking.id,
-                description="Cancelled. Folio kept. Refunds are separate payment rows.",
-                category="CANCELLED",
-                amount=0,
-                quantity=1,
-            ))
+    elif body.status in ("CANCELLED", "NO_SHOW"):
+        # Only a CONFIRMED booking can get here, so nobody is in its rooms
+        # because of it. Room.status is the room's state right now and may
+        # belong to another guest's stay: leave it alone.
+        if body.status == "CANCELLED":
+            already = await db.execute(
+                select(FolioItem).where(FolioItem.bookingId == booking.id, FolioItem.category == "CANCELLED")
+            )
+            if already.scalar_one_or_none() is None:
+                db.add(FolioItem(
+                    bookingId=booking.id,
+                    description="Cancelled. Charges no longer owed; refunds are separate payment rows.",
+                    category="CANCELLED",
+                    amount=0,
+                    quantity=1,
+                ))
+        await sync_booking_total(db, booking.id)
         await db.commit()
         await db.refresh(booking)
     else:
@@ -578,26 +626,59 @@ async def update_booking(id: str, body: UpdateBookingRequest, user=Depends(get_c
     booking = result.scalar_one_or_none()
     if not booking:
         raise HTTPException(404, "Booking not found")
-    if booking.status != "CONFIRMED":
+    if _status_text(booking.status) != "CONFIRMED":
         raise HTTPException(400, "Only confirmed bookings can be edited")
 
-    ci = parse_datetime(body.checkIn, "Check-in") if body.checkIn else booking.checkIn
-    co = parse_datetime(body.checkOut, "Check-out") if body.checkOut else booking.checkOut
-    target_room = body.roomId or booking.roomId
+    ci = _naive(parse_datetime(body.checkIn, "Check-in") if body.checkIn else booking.checkIn)
+    co = _naive(parse_datetime(body.checkOut, "Check-out") if body.checkOut else booking.checkOut)
+    if body.checkIn and ci.date() < today_ist() and not is_admin(user):
+        raise HTTPException(400, "Check-in date is in the past. Ask an admin to record a past stay.")
+    if ci >= co:
+        raise HTTPException(400, "Check-out must be after check-in")
 
-    if body.roomId or body.checkIn or body.checkOut:
-        from app.services.inventory import allocate_room
-        await allocate_room(db, target_room, ci, co, exclude_booking_id=id)
+    old_primary = booking.roomId
+    new_primary = body.roomId or old_primary
+    room_ids = await _booking_room_ids(db, booking)
+    room_ids = [new_primary if rid == old_primary else rid for rid in room_ids]
+    room_ids = list(dict.fromkeys(room_ids))
+
+    from app.services.inventory import allocate_room
+    rooms_changed = bool(body.roomId and body.roomId != old_primary)
+    dates_changed = bool(body.checkIn or body.checkOut)
+    if rooms_changed or dates_changed:
+        # Every room on the booking must be free on the (new) dates.
+        for rid in room_ids:
+            await allocate_room(db, rid, ci, co, exclude_booking_id=id)
+
+    if dates_changed:
+        from app.models import BookingAmenity
+        picks = (
+            await db.execute(
+                select(BookingAmenity, Amenity)
+                .join(Amenity, Amenity.id == BookingAmenity.amenityId)
+                .where(BookingAmenity.bookingId == booking.id)
+            )
+        ).all()
+        for pick, amenity in picks:
+            await check_amenity_stock(db, amenity, int(pick.quantity or 1), ci, co, exclude_booking_id=id)
 
     if body.checkIn:
         booking.checkIn = ci
     if body.checkOut:
         booking.checkOut = co
-    if body.roomId:
-        room = await db.get(Room, body.roomId)
-        if not room:
-            raise HTTPException(404, "Room not found")
-        booking.roomId = body.roomId
+    if rooms_changed:
+        booking.roomId = new_primary
+        old_row = (
+            await db.execute(select(BookingRoom).where(BookingRoom.bookingId == booking.id, BookingRoom.roomId == old_primary))
+        ).scalar_one_or_none()
+        if old_row is not None:
+            await db.delete(old_row)
+            await db.flush()
+        exists = (
+            await db.execute(select(BookingRoom).where(BookingRoom.bookingId == booking.id, BookingRoom.roomId == new_primary))
+        ).scalar_one_or_none()
+        if exists is None:
+            db.add(BookingRoom(bookingId=booking.id, roomId=new_primary))
     if body.adults is not None:
         booking.adults = body.adults
     if body.children is not None:
@@ -605,15 +686,15 @@ async def update_booking(id: str, body: UpdateBookingRequest, user=Depends(get_c
     if body.specialRequests is not None:
         booking.specialRequests = body.specialRequests
 
-    if body.adults is not None or body.children is not None:
-        people = (booking.adults or 0) + (booking.children or 0)
-        if people < 1:
-            raise HTTPException(400, "Enter at least one person")
+    people = (booking.adults or 0) + (booking.children or 0)
+    if people < 1:
+        raise HTTPException(400, "Enter at least one person")
+    if rooms_changed or body.adults is not None or body.children is not None:
+        await db.flush()
         beds, extra_beds = await booking_capacity(db, booking)
         check_capacity(people, beds, extra_beds)
-        await _reprice_package(db, booking, booking.adults or 0)
-    await sync_booking_total(db, booking.id)
+    await reprice_booking(db, booking)
 
-    await db.commit()
+    await _commit_booking(db)
     await db.refresh(booking)
     return row_to_dict(booking, rels={"guest", "room"})

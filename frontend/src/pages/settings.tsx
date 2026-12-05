@@ -22,9 +22,9 @@ import { navigate } from '@/lib/navigate';
 import api from '@/lib/api';
 import { Plus, Pencil, ShieldAlert } from 'lucide-react';
 import PageHeader from '@/components/layout/page-header';
-import type { RoomType, MenuItem, Activity, Amenity } from '@/types';
+import type { RoomType, MenuItem, Activity, Amenity, DayPackage } from '@/types';
 import { useAmenities, useDisableAmenity, useSaveAmenity } from '@/hooks/useAmenities';
-import { usePackages } from '@/hooks/usePackages';
+import { useDeletePackage, usePackages, useSavePackage } from '@/hooks/usePackages';
 import { errorMessage } from '@/lib/errors';
 import { LanguageSelect } from '@/components/language-select';
 import { ConfirmDialog } from '@/components/motion/confirm-dialog';
@@ -645,6 +645,7 @@ function ResortInfoTab() {
     address: '',
     phone: '',
     email: '',
+    childFreeAge: '5',
   });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -661,6 +662,7 @@ function ResortInfoTab() {
         address: row.address || '',
         phone: row.phone || '',
         email: row.email || '',
+        childFreeAge: String(row.childFreeAge ?? 5),
       });
     }).catch(() => {
       if (!dead) toast.error('Could not load resort info');
@@ -674,7 +676,7 @@ function ResortInfoTab() {
     setSaveFailed(false);
     setSaving(true);
     try {
-      const res = await api.put('/settings/resort', info);
+      const res = await api.put('/settings/resort', { ...info, childFreeAge: Number(info.childFreeAge) || 0 });
       const row = res.data;
       setInfo({
         name: row.name || '',
@@ -682,6 +684,7 @@ function ResortInfoTab() {
         address: row.address || '',
         phone: row.phone || '',
         email: row.email || '',
+        childFreeAge: String(row.childFreeAge ?? 5),
       });
       toast.success('Resort info saved');
     } catch (err) {
@@ -720,39 +723,178 @@ function ResortInfoTab() {
             <Input type="email" value={info.email} onChange={(e) => setInfo({ ...info, email: e.target.value })} />
           </div>
         </div>
+        <div className="space-y-1">
+          <Label>Children free below age</Label>
+          <Input type="number" min={0} max={18} className="w-28" value={info.childFreeAge} onChange={(e) => setInfo({ ...info, childFreeAge: e.target.value })} />
+          <p className="text-xs text-muted">Children younger than this are complimentary. From this age they pay the adult package rate.</p>
+        </div>
         <AsyncButton onClick={handleSave} pending={saving} failed={saveFailed}>Save Changes</AsyncButton>
       </CardContent>
     </Card>
   );
 }
 
+const emptyPackage = { name: '', pricePerPerson: '', startsAt: '', endsAt: '', includes: '', sortOrder: '0', isActive: true };
+
 function PackagesTab() {
-  const { data: packages, isLoading } = usePackages();
+  const { data: packages, isLoading } = usePackages(true);
+  const save = useSavePackage();
+  const remove = useDeletePackage();
+  const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<DayPackage | null>(null);
+  const [removing, setRemoving] = useState<DayPackage | null>(null);
+  const [form, setForm] = useState(emptyPackage);
+
+  const startCreate = () => {
+    setEditing(null);
+    setForm({ ...emptyPackage, sortOrder: String((packages?.length || 0) + 1) });
+    setOpen(true);
+  };
+
+  const startEdit = (pkg: DayPackage) => {
+    setEditing(pkg);
+    setForm({
+      name: pkg.name,
+      pricePerPerson: String(pkg.pricePerPerson),
+      startsAt: pkg.startsAt,
+      endsAt: pkg.endsAt,
+      includes: pkg.includes || '',
+      sortOrder: String(pkg.sortOrder ?? 0),
+      isActive: pkg.isActive,
+    });
+    setOpen(true);
+  };
+
+  const price = Number(form.pricePerPerson);
+  const valid = form.name.trim() && form.startsAt.trim() && form.endsAt.trim() && price > 0;
+
+  const submit = () => {
+    save.mutate({
+      id: editing?.id,
+      name: form.name.trim(),
+      pricePerPerson: price,
+      startsAt: form.startsAt.trim(),
+      endsAt: form.endsAt.trim(),
+      includes: form.includes.trim(),
+      sortOrder: Number(form.sortOrder) || 0,
+      isActive: form.isActive,
+    }, {
+      onSuccess: () => { toast.success(editing ? 'Package updated' : 'Package added'); setOpen(false); },
+      onError: (err) => toast.error(errorMessage(err, 'Could not save package')),
+    });
+  };
+
+  const confirmRemove = () => {
+    if (!removing) return;
+    remove.mutate(removing.id, {
+      onSuccess: (res) => {
+        toast.success(res.hidden ? 'Package is on past bookings, so it was hidden instead of deleted' : 'Package deleted');
+        setRemoving(null);
+      },
+      onError: (err) => toast.error(errorMessage(err, 'Could not remove package')),
+    });
+  };
+
   if (isLoading) return <Skeleton className="h-48" />;
   return (
-    <Card>
-      <CardContent className="pt-4">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Timing</TableHead>
-              <TableHead>Price / person</TableHead>
-              <TableHead>Includes</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {(packages || []).map((item) => (
-              <TableRow key={item.id}>
-                <TableCell className="font-medium">{item.startsAt} – {item.endsAt}</TableCell>
-                <TableCell>{formatCurrency(Number(item.pricePerPerson))}</TableCell>
-                <TableCell className="text-sm text-muted">{item.includes}</TableCell>
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-4">
+        <p className="text-sm text-muted">Price is per paying guest per day. A 2-day stay charges each paying guest twice.</p>
+        <Button onClick={startCreate}><Plus className="h-4 w-4 mr-1" />Add package</Button>
+      </div>
+      <Card>
+        <CardContent className="pt-4">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Package</TableHead>
+                <TableHead>Price / person / day</TableHead>
+                <TableHead>Includes</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead></TableHead>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-        <p className="text-xs text-muted mt-3">Children under 5 are free. From 5 years, the charge is the same as an adult.</p>
-      </CardContent>
-    </Card>
+            </TableHeader>
+            <TableBody>
+              {(packages || []).map((item) => (
+                <TableRow key={item.id}>
+                  <TableCell>
+                    <div className="font-medium">{item.name}</div>
+                    <div className="text-xs text-muted">{item.startsAt} – {item.endsAt}</div>
+                  </TableCell>
+                  <TableCell>{formatCurrency(Number(item.pricePerPerson))}</TableCell>
+                  <TableCell className="text-sm text-muted max-w-md">{item.includes}</TableCell>
+                  <TableCell>{item.isActive ? <Badge>Active</Badge> : <Badge variant="secondary">Hidden</Badge>}</TableCell>
+                  <TableCell className="text-right space-x-2 whitespace-nowrap">
+                    <Button size="sm" variant="outline" aria-label={`Edit ${item.name}`} onClick={() => startEdit(item)}><Pencil className="h-3.5 w-3.5" /></Button>
+                    <Button size="sm" variant="outline" onClick={() => setRemoving(item)}>Remove</Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+              {!packages?.length && (
+                <TableRow>
+                  <TableCell colSpan={5} className="text-center text-sm text-muted">No packages yet. Reception needs at least one to make a booking.</TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>{editing ? 'Edit package' : 'Add package'}</DialogTitle></DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <Label>Name</Label>
+              <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="10:00 to 17:00" />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label>Starts</Label>
+                <Input value={form.startsAt} onChange={(e) => setForm({ ...form, startsAt: e.target.value })} placeholder="10:00" />
+              </div>
+              <div className="space-y-1">
+                <Label>Ends</Label>
+                <Input value={form.endsAt} onChange={(e) => setForm({ ...form, endsAt: e.target.value })} placeholder="17:00" />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label>Price per person per day (INR)</Label>
+                <Input type="number" min={1} value={form.pricePerPerson} onChange={(e) => setForm({ ...form, pricePerPerson: e.target.value })} />
+              </div>
+              <div className="space-y-1">
+                <Label>Order on booking screen</Label>
+                <Input type="number" value={form.sortOrder} onChange={(e) => setForm({ ...form, sortOrder: e.target.value })} />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <Label>Includes</Label>
+              <Textarea value={form.includes} onChange={(e) => setForm({ ...form, includes: e.target.value })} placeholder="Lunch and hi-tea. All amenities except auditorium, cricket turf and steam bath." />
+            </div>
+            <div className="flex items-center justify-between">
+              <Label>Offer to reception</Label>
+              <Switch checked={form.isActive} onCheckedChange={(checked) => setForm({ ...form, isActive: checked })} />
+            </div>
+            {editing && Number(editing.pricePerPerson) !== price && price > 0 && (
+              <p className="text-xs text-muted">The new price applies to new bookings. Existing bookings keep the price they were made at.</p>
+            )}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+            <AsyncButton onClick={submit} pending={save.isPending} failed={save.isError} disabled={!valid}>Save</AsyncButton>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <ConfirmDialog
+        open={!!removing}
+        title={`Remove ${removing?.name ?? 'package'}?`}
+        description="If any booking uses this package it is hidden instead, so old bills keep its name. Otherwise it is deleted."
+        confirmLabel="Remove"
+        pending={remove.isPending}
+        onOpenChange={(value) => { if (!value) setRemoving(null); }}
+        onConfirm={confirmRemove}
+      />
+    </div>
   );
 }
 
@@ -762,11 +904,12 @@ function AmenitiesTab() {
   const disable = useDisableAmenity();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Amenity | null>(null);
-  const [form, setForm] = useState({ name: '', description: '', price: '0', isActive: true, chargeType: 'FLAT', included: false });
+  const blank = { name: '', description: '', price: '0', isActive: true, chargeType: 'FLAT', included: false, duration: '', stockPerDay: '' };
+  const [form, setForm] = useState(blank);
 
   const startCreate = () => {
     setEditing(null);
-    setForm({ name: '', description: '', price: '0', isActive: true, chargeType: 'FLAT', included: false });
+    setForm(blank);
     setOpen(true);
   };
 
@@ -777,8 +920,10 @@ function AmenitiesTab() {
       description: amenity.description || '',
       price: String(amenity.price ?? 0),
       isActive: amenity.isActive,
-      chargeType: amenity.chargeType === 'PER_PERSON' ? 'PER_PERSON' : 'FLAT',
+      chargeType: ['PER_PERSON', 'PER_DAY'].includes(amenity.chargeType || '') ? (amenity.chargeType as string) : 'FLAT',
       included: Boolean(amenity.included),
+      duration: amenity.duration || '',
+      stockPerDay: amenity.stockPerDay == null ? '' : String(amenity.stockPerDay),
     });
     setOpen(true);
   };
@@ -792,6 +937,8 @@ function AmenitiesTab() {
       isActive: form.isActive,
       chargeType: form.chargeType,
       included: form.included,
+      duration: form.duration.trim(),
+      stockPerDay: form.stockPerDay.trim() === '' ? null : Math.max(0, Math.floor(Number(form.stockPerDay) || 0)),
     }, {
       onSuccess: () => { toast.success(editing ? 'Amenity updated' : 'Amenity added'); setOpen(false); },
       onError: (err) => toast.error(errorMessage(err, 'Could not save amenity')),
@@ -822,8 +969,20 @@ function AmenitiesTab() {
                   <TableCell>
                     <div className="font-medium">{amenity.name}</div>
                     {amenity.description && <div className="text-xs text-muted">{amenity.description}</div>}
+                    {(amenity.duration || amenity.stockPerDay != null) && (
+                      <div className="text-xs text-muted">
+                        {[amenity.duration, amenity.stockPerDay != null ? `${amenity.stockPerDay} per day in stock` : ''].filter(Boolean).join(' · ')}
+                      </div>
+                    )}
                   </TableCell>
-                  <TableCell>{amenity.included ? 'Included' : formatCurrency(Number(amenity.price) || 0)}</TableCell>
+                  <TableCell>
+                    {amenity.included ? 'Included' : (
+                      <>
+                        {formatCurrency(Number(amenity.price) || 0)}
+                        <span className="text-xs text-muted">{amenity.chargeType === 'PER_PERSON' ? ' / person' : amenity.chargeType === 'PER_DAY' ? ' / unit / day' : ''}</span>
+                      </>
+                    )}
+                  </TableCell>
                   <TableCell>{amenity.isActive ? <Badge>Active</Badge> : <Badge variant="secondary">Hidden</Badge>}</TableCell>
                   <TableCell className="text-right space-x-2">
                     <Button size="sm" variant="outline" onClick={() => startEdit(amenity)}><Pencil className="h-3.5 w-3.5" /></Button>
@@ -865,17 +1024,28 @@ function AmenitiesTab() {
                   <Select value={form.chargeType} onValueChange={(chargeType) => setForm({ ...form, chargeType })}>
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="FLAT">Flat amount</SelectItem>
+                      <SelectItem value="FLAT">Flat amount (per booking slot)</SelectItem>
                       <SelectItem value="PER_PERSON">Per person</SelectItem>
+                      <SelectItem value="PER_DAY">Per unit per day (e.g. extra bed)</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
                 <div className="space-y-1">
-                  <Label>{form.chargeType === 'PER_PERSON' ? 'Price per person (INR)' : 'Price (INR)'}</Label>
+                  <Label>{form.chargeType === 'PER_PERSON' ? 'Price per person (INR)' : form.chargeType === 'PER_DAY' ? 'Price per unit per day (INR)' : 'Price (INR)'}</Label>
                   <Input type="number" min={0} value={form.price} onChange={(e) => setForm({ ...form, price: e.target.value })} />
                 </div>
               </>
             )}
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label>Duration (optional)</Label>
+                <Input value={form.duration} onChange={(e) => setForm({ ...form, duration: e.target.value })} placeholder="3 hours" />
+              </div>
+              <div className="space-y-1">
+                <Label>Stock per day (optional)</Label>
+                <Input type="number" min={0} value={form.stockPerDay} onChange={(e) => setForm({ ...form, stockPerDay: e.target.value })} placeholder="No limit" />
+              </div>
+            </div>
             <div className="flex items-center justify-between">
               <Label>Show to reception</Label>
               <Switch checked={form.isActive} onCheckedChange={(checked) => setForm({ ...form, isActive: checked })} />

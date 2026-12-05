@@ -1,3 +1,4 @@
+import { useBookingRules } from '@/hooks/usePackages';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { navigate } from '@/lib/navigate';
@@ -44,6 +45,8 @@ export default function BookingDetailPage({ bookingId }: Props) {
   const sendAction = useSendAction();
   const { data: messages } = useMessages('BOOKING', bookingId);
   const isAdmin = useAuthStore((s) => s.user?.role) === 'ADMIN';
+  const { data: rules } = useBookingRules();
+  const freeAge = rules?.childFreeAge ?? 5;
 
   const [showAddCharge, setShowAddCharge] = useState(false);
   const [showPayment, setShowPayment] = useState(false);
@@ -108,7 +111,7 @@ export default function BookingDetailPage({ bookingId }: Props) {
   };
 
   const handleCheckInSubmit = async () => {
-    if (isAdmin && !primaryIdFile) {
+    if (!primaryIdFile) {
       toast.error('Please upload primary guest ID proof');
       return;
     }
@@ -116,14 +119,13 @@ export default function BookingDetailPage({ bookingId }: Props) {
     try {
       let primaryUrl: string | undefined;
       const companionData: { guestName: string; idDocumentUrl?: string }[] = [];
-      if (isAdmin) {
-        primaryUrl = await uploadFile(primaryIdFile!);
-        for (const comp of companions) {
-          if (comp.name.trim()) {
-            let url: string | undefined;
-            if (comp.file) url = await uploadFile(comp.file);
-            companionData.push({ guestName: comp.name.trim(), idDocumentUrl: url });
-          }
+      // The desk collects ID at check-in. After saving, only an admin can open it.
+      primaryUrl = await uploadFile(primaryIdFile!);
+      for (const comp of companions) {
+        if (comp.name.trim()) {
+          let url: string | undefined;
+          if (comp.file) url = await uploadFile(comp.file);
+          companionData.push({ guestName: comp.name.trim(), idDocumentUrl: url });
         }
       }
       updateStatus.mutate(
@@ -158,10 +160,11 @@ export default function BookingDetailPage({ bookingId }: Props) {
     }
   };
 
-  const performCheckout = () => {
+  // force: admin override to check out while money is still owed.
+  const performCheckout = (force = false) => {
     setShowCheckoutWarning(false);
     updateStatus.mutate(
-      { id: bookingId, status: 'CHECKED_OUT' },
+      { id: bookingId, status: 'CHECKED_OUT', force: force || undefined },
       {
         onSuccess: () => toast.success('Guest checked out'),
         onError: (err) => toast.error(errorMessage(err, 'Failed to check out')),
@@ -342,7 +345,7 @@ export default function BookingDetailPage({ bookingId }: Props) {
                   const adults = booking.actualAdults ?? booking.adults;
                   const children = booking.actualChildren ?? booking.children;
                   const people = adults + children;
-                  return ` · ${people} ${people === 1 ? 'person' : 'people'}${children > 0 ? ` · ${adults} paying · ${children} under 5` : ''}`;
+                  return ` · ${people} ${people === 1 ? 'person' : 'people'}${children > 0 ? ` · ${adults} paying · ${children} under ${freeAge}` : ''}`;
                 })()}
               </p>
               {booking.bookingGuests && booking.bookingGuests.length > 0 && (
@@ -454,7 +457,7 @@ export default function BookingDetailPage({ bookingId }: Props) {
                           <Badge variant="secondary">{item.category.charAt(0) + item.category.slice(1).toLowerCase()}</Badge>
                         </TableCell>
                         <TableCell>{formatDate(item.createdAt)}</TableCell>
-                        <TableCell className="text-right">{formatCurrency(folioLineTotal(item.amount, item.quantity))}</TableCell>
+                        <TableCell className={`text-right ${item.charged === false ? 'text-muted line-through' : ''}`}>{formatCurrency(folioLineTotal(item.amount, item.quantity))}</TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -549,7 +552,7 @@ export default function BookingDetailPage({ bookingId }: Props) {
                   <SelectItem value="FOOD">Food</SelectItem>
                   <SelectItem value="ACTIVITY">Activity</SelectItem>
                   <SelectItem value="EXTRA">Extra</SelectItem>
-                  <SelectItem value="TAX">Tax</SelectItem>
+                  {isAdmin && <SelectItem value="CANCELLATION_FEE">Cancellation fee (cancelled / no-show only)</SelectItem>}
                 </SelectContent>
               </Select>
             </div>
@@ -625,20 +628,18 @@ export default function BookingDetailPage({ bookingId }: Props) {
               </div>
             </div>
 
-            {isAdmin ? (
               <div className="space-y-2">
                 <Separator />
                 <Label className="flex items-center gap-1">
                   <Upload className="h-4 w-4" /> Primary Guest ID Proof <span className="text-danger">*</span>
                 </Label>
-                <p className="text-xs text-muted">{booking.guest?.firstName} {booking.guest?.lastName} — Aadhaar / PAN / Passport / DL / Voter ID</p>
+                <p className="text-xs text-muted">{booking.guest?.firstName} {booking.guest?.lastName} — Aadhaar / PAN / Passport / DL / Voter ID{!isAdmin && '. After check-in only an admin can open it.'}</p>
                 <Input
                   type="file"
                   accept="image/*,.pdf"
                   onChange={(e) => setPrimaryIdFile(e.target.files?.[0] || null)}
                 />
               </div>
-            ) : null}
 
             <Separator />
 
@@ -653,7 +654,7 @@ export default function BookingDetailPage({ bookingId }: Props) {
                 <div key={i} className="flex gap-2 items-start p-3 bg-background/50 rounded-lg">
                   <div className="flex-1 space-y-2">
                     <Input placeholder="Guest name" value={comp.name} onChange={(e) => updateCompanionName(i, e.target.value)} />
-                    {isAdmin && <Input type="file" accept="image/*,.pdf" onChange={(e) => updateCompanionFile(i, e.target.files?.[0] || null)} />}
+                    <Input type="file" accept="image/*,.pdf" onChange={(e) => updateCompanionFile(i, e.target.files?.[0] || null)} />
                   </div>
                   <Button type="button" variant="ghost" size="icon" onClick={() => removeCompanion(i)}>
                     <XIcon className="h-4 w-4" />
@@ -664,7 +665,7 @@ export default function BookingDetailPage({ bookingId }: Props) {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowCheckIn(false)}>Cancel</Button>
-            <AsyncButton onClick={handleCheckInSubmit} pending={uploading || updateStatus.isPending} failed={false} disabled={isAdmin && !primaryIdFile}>
+            <AsyncButton onClick={handleCheckInSubmit} pending={uploading || updateStatus.isPending} failed={false} disabled={!primaryIdFile}>
               Complete Check-In
             </AsyncButton>
           </DialogFooter>
@@ -683,7 +684,7 @@ export default function BookingDetailPage({ bookingId }: Props) {
           {balance > 0 ? (
             <p className="text-sm text-muted">
               This booking has an outstanding balance of <strong className="text-danger">{formatCurrency(balance)}</strong>.
-              Settle it now, or check out anyway.
+              {isAdmin ? ' Settle it now, or check out anyway as an admin override.' : ' Settle it before check-out. Only an admin can check out a guest who still owes money.'}
             </p>
           ) : (
             <p className="text-sm text-muted">
@@ -698,9 +699,11 @@ export default function BookingDetailPage({ bookingId }: Props) {
                 <CreditCard className="h-4 w-4 mr-1" /> Settle Balance
               </Button>
             )}
-            <Button onClick={performCheckout} disabled={updateStatus.isPending}>
-              Proceed Anyway
-            </Button>
+            {(balance < 0 || isAdmin) && (
+              <Button variant={balance > 0 ? 'destructive' : 'default'} onClick={() => performCheckout(balance > 0)} disabled={updateStatus.isPending}>
+                {balance > 0 ? 'Check out with balance' : 'Proceed Anyway'}
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>

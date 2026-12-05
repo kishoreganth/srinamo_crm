@@ -14,7 +14,9 @@ router = APIRouter(prefix="/api/reports", tags=["Reports"])
 
 @router.get("/dashboard")
 async def get_dashboard(user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    from app.validation import today_ist
+    # Stay dates are stored as midnight of the resort's (IST) day.
+    today = datetime.combine(today_ist(), datetime.min.time())
     tomorrow = today + timedelta(days=1)
     week_start = today - timedelta(days=today.weekday())
     month_start = today.replace(day=1)
@@ -72,15 +74,25 @@ async def get_dashboard(user=Depends(get_current_user), db: AsyncSession = Depen
     role = user.role.value if hasattr(user.role, "value") else str(user.role)
     if role == "ADMIN":
         async def _sum_revenue(start, end) -> float:
-            q = await db.execute(
+            collected = await db.execute(
                 select(func.coalesce(func.sum(Payment.amount), 0)).where(
                     Payment.status == "COMPLETED", Payment.paidAt >= start, Payment.paidAt < end
                 )
             )
-            return float(q.scalar())
-        payload["revenueToday"] = await _sum_revenue(today, tomorrow)
-        payload["revenueWeek"] = await _sum_revenue(week_start, tomorrow)
-        payload["revenueMonth"] = await _sum_revenue(month_start, tomorrow)
+            refunded = await db.execute(
+                select(func.coalesce(func.sum(Payment.amount), 0)).where(
+                    Payment.status == "REFUNDED", Payment.createdAt >= start, Payment.createdAt < end
+                )
+            )
+            return float(collected.scalar()) - float(refunded.scalar())
+        from app.validation import IST
+
+        def _ist(day: datetime) -> datetime:
+            return day.replace(tzinfo=IST)
+
+        payload["revenueToday"] = await _sum_revenue(_ist(today), _ist(tomorrow))
+        payload["revenueWeek"] = await _sum_revenue(_ist(week_start), _ist(tomorrow))
+        payload["revenueMonth"] = await _sum_revenue(_ist(month_start), _ist(tomorrow))
     return payload
 
 
@@ -108,24 +120,47 @@ async def get_occupancy(from_date: str = Query(..., alias="from"), to_date: str 
     return {"totalRooms": total_rooms, "data": result}
 
 
-@router.get("/revenue", dependencies=[Depends(require_admin)])
-async def get_revenue(from_date: str = Query(..., alias="from"), to_date: str = Query(..., alias="to"), db: AsyncSession = Depends(get_db)):
+def _range(from_date: str, to_date: str) -> tuple[datetime, datetime]:
     f = datetime.fromisoformat(from_date)
     t = datetime.fromisoformat(to_date)
-    items_q = await db.execute(
-        select(FolioItem).where(FolioItem.createdAt >= f, FolioItem.createdAt <= t).order_by(FolioItem.createdAt.asc())
-    )
-    items = items_q.scalars().all()
+    if len(to_date) <= 10:
+        t = t.replace(hour=23, minute=59, second=59)
+    return f, t
+
+
+@router.get("/revenue", dependencies=[Depends(require_admin)])
+async def get_revenue(from_date: str = Query(..., alias="from"), to_date: str = Query(..., alias="to"), db: AsyncSession = Depends(get_db)):
+    """Charges guests actually owe, by day.
+
+    Package and add-on charges count on the day the stay starts; food, activity
+    and other charges on the day they were added. Cancelled and no-show stays
+    count only their cancellation fee; voided orders and activities do not count.
+    """
+    from app.models import Booking
+    from app.services.folio import is_charged, line_total
+
+    f, t = _range(from_date, to_date)
+    rows = (await db.execute(
+        select(FolioItem, Booking.status, Booking.checkIn)
+        .join(Booking, Booking.id == FolioItem.bookingId)
+        .where(Booking.deletedAt.is_(None))
+        .where(
+            ((FolioItem.category.in_(["PACKAGE", "AMENITY"])) & (Booking.checkIn >= f) & (Booking.checkIn <= t))
+            | ((~FolioItem.category.in_(["PACKAGE", "AMENITY"])) & (FolioItem.createdAt >= f) & (FolioItem.createdAt <= t))
+        )
+    )).all()
 
     daily_map: dict = {}
     category_totals: dict = {}
-    for item in items:
-        date_key = item.createdAt.strftime("%Y-%m-%d")
-        line_total = float(Decimal(str(item.amount)) * item.quantity)
-        if date_key not in daily_map:
-            daily_map[date_key] = {}
-        daily_map[date_key][item.category] = daily_map[date_key].get(item.category, 0) + line_total
-        category_totals[item.category] = category_totals.get(item.category, 0) + line_total
+    for item, status, check_in in rows:
+        if not is_charged(item, status):
+            continue
+        when = check_in if item.category in ("PACKAGE", "AMENITY") else item.createdAt
+        date_key = when.strftime("%Y-%m-%d")
+        amount = float(line_total(item.amount, item.quantity))
+        daily_map.setdefault(date_key, {})
+        daily_map[date_key][item.category] = daily_map[date_key].get(item.category, 0) + amount
+        category_totals[item.category] = category_totals.get(item.category, 0) + amount
 
     data = [{"date": k, **v} for k, v in sorted(daily_map.items())]
     grand_total = sum(category_totals.values())
@@ -134,12 +169,11 @@ async def get_revenue(from_date: str = Query(..., alias="from"), to_date: str = 
 
 @router.get("/food-sales", dependencies=[Depends(require_admin)])
 async def get_food_sales(from_date: str = Query(..., alias="from"), to_date: str = Query(..., alias="to"), db: AsyncSession = Depends(get_db)):
-    f = datetime.fromisoformat(from_date)
-    t = datetime.fromisoformat(to_date)
+    f, t = _range(from_date, to_date)
     orders_q = await db.execute(
         select(FoodOrder)
         .options(selectinload(FoodOrder.items).selectinload(FoodOrderItem.menuItem))
-        .where(FoodOrder.createdAt >= f, FoodOrder.createdAt <= t)
+        .where(FoodOrder.createdAt >= f, FoodOrder.createdAt <= t, FoodOrder.status != "CANCELLED")
     )
     orders = orders_q.scalars().all()
 

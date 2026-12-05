@@ -7,9 +7,9 @@ from sqlalchemy import select, distinct
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from app.database import get_db
-from app.models import MenuItem, FoodOrder, FoodOrderItem, FolioItem
-from app.services.folio import sync_booking_total
-from app.validation import PositiveMoney, Quantity, RequiredText
+from app.models import Booking, Guest, MenuItem, FoodOrder, FoodOrderItem, FolioItem
+from app.services.folio import sync_booking_total, void_lines
+from app.validation import PositiveMoney, Quantity, RequiredText, is_admin
 from pydantic import Field
 from app.dependencies import get_current_user, require_admin
 from app.serialize import row_to_dict
@@ -104,6 +104,18 @@ async def delete_menu_item(id: str, db: AsyncSession = Depends(get_db)):
 
 @router.post("/orders")
 async def create_order(body: CreateOrderRequest, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    if body.bookingId:
+        stay = await db.get(Booking, body.bookingId)
+        if not stay:
+            raise HTTPException(404, "Booking not found")
+        stay_status = stay.status.value if hasattr(stay.status, "value") else str(stay.status)
+        if stay_status != "CHECKED_IN":
+            raise HTTPException(400, "Food can be charged to a stay only while the guest is checked in")
+        if body.guestId and body.guestId != stay.guestId:
+            raise HTTPException(400, "That booking belongs to a different guest")
+        body.guestId = body.guestId or stay.guestId
+    if body.guestId and not await db.get(Guest, body.guestId):
+        raise HTTPException(404, "Guest not found")
     menu_item_ids = [i.menuItemId for i in body.items]
     result = await db.execute(select(MenuItem).where(MenuItem.id.in_(menu_item_ids)))
     menu_items = {m.id: m for m in result.scalars().all()}
@@ -141,6 +153,8 @@ async def create_order(body: CreateOrderRequest, user=Depends(get_current_user),
             category="FOOD",
             amount=float(total),
             quantity=1,
+            refType="FOOD_ORDER",
+            refId=order.id,
         )
         db.add(folio)
         await sync_booking_total(db, body.bookingId)
@@ -191,11 +205,18 @@ async def get_order(id: str, user=Depends(get_current_user), db: AsyncSession = 
 
 
 @router.patch("/orders/{id}/status")
-async def update_order_status(id: str, status: str = Body(..., embed=True), user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def update_order_status(id: str, status: OrderStatus = Body(..., embed=True), user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     order = await db.get(FoodOrder, id)
     if not order:
         raise HTTPException(404, "Order not found")
+    current = order.status.value if hasattr(order.status, "value") else str(order.status)
+    if current == "CANCELLED":
+        raise HTTPException(400, "This order was cancelled")
+    if status == "CANCELLED" and current == "SERVED" and not is_admin(user):
+        raise HTTPException(403, "Only an admin can cancel an order that was already served")
     order.status = status
+    if status == "CANCELLED":
+        await void_lines(db, order.bookingId, order.id, legacy_description=f"Food Order #{order.id[:8]}")
     await db.commit()
 
     result = await db.execute(

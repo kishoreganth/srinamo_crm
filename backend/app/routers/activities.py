@@ -8,8 +8,8 @@ from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from app.database import get_db
-from app.models import Activity, ActivityBooking, Booking, Guest, FolioItem
-from app.services.folio import sync_booking_total
+from app.models import Activity, ActivityBooking, ActivityBookingStatus, Booking, Guest, FolioItem
+from app.services.folio import sync_booking_total, void_lines
 from app.validation import NonNegativeMoney, Participants, RequiredText, parse_datetime
 from app.dependencies import get_current_user, require_admin
 from app.serialize import row_to_dict
@@ -139,6 +139,8 @@ async def book_activity(body: BookActivityRequest, user=Depends(get_current_user
             category="ACTIVITY",
             amount=float(total_cost),
             quantity=1,
+            refType="ACTIVITY_BOOKING",
+            refId=ab.id,
         )
         db.add(folio)
         await sync_booking_total(db, body.bookingId)
@@ -172,11 +174,18 @@ async def get_activity_bookings(
 
 
 @router.patch("/bookings/{id}/status")
-async def update_activity_booking_status(id: str, status: str = Body(..., embed=True), user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def update_activity_booking_status(id: str, status: ActivityBookingStatus = Body(..., embed=True), user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     ab = await db.get(ActivityBooking, id)
     if not ab:
         raise HTTPException(404, "Activity booking not found")
+    current = ab.status.value if hasattr(ab.status, "value") else str(ab.status)
+    if current == "CANCELLED":
+        raise HTTPException(400, "This activity booking was cancelled")
     ab.status = status
+    if status == "CANCELLED":
+        activity = await db.get(Activity, ab.activityId)
+        legacy = f"{activity.name} (x{ab.participants})" if activity else None
+        await void_lines(db, ab.bookingId, ab.id, legacy_description=legacy)
     await db.commit()
     await db.refresh(ab)
     return row_to_dict(ab, rels={"activity", "guest"})

@@ -14,7 +14,7 @@ import { useCreateBooking } from '@/hooks/useBookings';
 import { useSearchGuests, useCreateGuest } from '@/hooks/useGuests';
 import { useAvailableRooms, useRooms, useRoomTypes } from '@/hooks/useRooms';
 import { useAmenities } from '@/hooks/useAmenities';
-import { usePackages } from '@/hooks/usePackages';
+import { useBookingRules, usePackages } from '@/hooks/usePackages';
 import { formatCurrency, getDaysBetween } from '@/lib/utils';
 import { navigate } from '@/lib/navigate';
 import { toast } from 'sonner';
@@ -75,6 +75,8 @@ export default function NewBookingPage() {
   );
   const { data: amenities } = useAmenities();
   const { data: packages } = usePackages();
+  const { data: rules } = useBookingRules();
+  const freeAge = rules?.childFreeAge ?? 5;
   const createBooking = useCreateBooking();
   const createGuest = useCreateGuest();
 
@@ -125,6 +127,8 @@ export default function NewBookingPage() {
   }, [allRooms]);
 
   const nights = checkIn && checkOut && !sameDay && !datesInverted ? getDaysBetween(checkIn, checkOut) : 0;
+  // Each day of the stay is charged: 10 to 12 Dec is 2 days, a same-day visit is 1.
+  const days = Math.max(1, nights);
   const partySize = Math.max(people, 1 + extraGuests.length);
   const payingGuests = Math.max(0, partySize - underFive);
   const bedCapacity = selectedRooms.reduce((sum, room) => sum + (room.roomType?.maxOccupancy || 0), 0);
@@ -133,8 +137,8 @@ export default function NewBookingPage() {
   const includedAmenities = (amenities || []).filter((amenity) => amenity.included);
   const amenityTotal = addonAmenities
     .filter((amenity) => selectedAmenityIds.includes(amenity.id))
-    .reduce((sum, amenity) => sum + (Number(amenity.price) || 0) * (amenityQty[amenity.id] || 1), 0);
-  const totalAmount = (selectedPackage ? Number(selectedPackage.pricePerPerson) * payingGuests : 0) + amenityTotal;
+    .reduce((sum, amenity) => sum + (Number(amenity.price) || 0) * (amenityQty[amenity.id] || 1) * (amenity.chargeType === 'PER_DAY' ? days : 1), 0);
+  const totalAmount = (selectedPackage ? Number(selectedPackage.pricePerPerson) * payingGuests * days : 0) + amenityTotal;
 
   const toggleRoom = (room: Room) => {
     setSelectedRooms((list) => list.some((item) => item.id === room.id)
@@ -298,7 +302,7 @@ export default function NewBookingPage() {
               />
             </div>
             <div className="space-y-2">
-              <Label>Children under 5</Label>
+              <Label>Children under {freeAge}</Label>
               <Input
                 type="number"
                 min={0}
@@ -308,7 +312,7 @@ export default function NewBookingPage() {
             </div>
           </div>
           <p className="text-xs text-muted">
-            Under 5 is free. Age 5 and above is charged as an adult. Paying guests: {payingGuests}.
+            Under {freeAge} is free. Age {freeAge} and above is charged as an adult. Paying guests: {payingGuests}.
           </p>
           <div className="space-y-2">
             <Label>Other guests (optional)</Label>
@@ -442,7 +446,7 @@ export default function NewBookingPage() {
 
       <Card className="p-6">
         <h2 className="text-lg font-semibold text-ink mb-1">4. Day package</h2>
-        <p className="text-sm text-muted mb-4">Price is per paying guest. Children under 5 are not charged.</p>
+        <p className="text-sm text-muted mb-4">Price is per paying guest per day. Children under {freeAge} are not charged.</p>
         <div className="space-y-2">
           {(packages || []).map((item) => (
             <label key={item.id} className={`flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-3 text-sm ${packageId === item.id ? 'border-accent bg-tint text-ink' : 'text-ink'}`}>
@@ -469,7 +473,7 @@ export default function NewBookingPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
           {addonAmenities.map((amenity) => {
             const checked = selectedAmenityIds.includes(amenity.id);
-            const unit = amenity.chargeType === 'PER_PERSON' ? 'per person' : 'each';
+            const unit = amenity.chargeType === 'PER_PERSON' ? 'per person' : amenity.chargeType === 'PER_DAY' ? 'each per day' : 'each';
             return (
               <div key={amenity.id} className="rounded-lg border px-3 py-2 text-sm">
                 <label className="flex items-start gap-3 cursor-pointer">
@@ -477,6 +481,7 @@ export default function NewBookingPage() {
                   <span>
                     <span className="font-medium">{amenity.name}</span>
                     {Number(amenity.price) > 0 && <span className="text-muted"> · {formatCurrency(Number(amenity.price))} {unit}</span>}
+                    {amenity.duration && <span className="text-muted"> · {amenity.duration}</span>}
                     {amenity.description && <span className="block text-xs text-muted">{amenity.description}</span>}
                   </span>
                 </label>
@@ -511,7 +516,7 @@ export default function NewBookingPage() {
           </div>
           <div className="flex justify-between">
             <span className="text-muted">People</span>
-            <span>{partySize} total · {payingGuests} paying · {Math.min(underFive, partySize)} under 5 · beds {bedCapacity}</span>
+            <span>{partySize} total · {payingGuests} paying · {Math.min(underFive, partySize)} under {freeAge} · beds {bedCapacity}</span>
           </div>
           {extraGuests.length > 0 && (
             <div className="flex justify-between gap-4">
@@ -521,8 +526,14 @@ export default function NewBookingPage() {
           )}
           <div className="flex justify-between">
             <span className="text-muted">Package</span>
-            <span>{selectedPackage ? `${formatCurrency(Number(selectedPackage.pricePerPerson))} × ${payingGuests}` : '-'}</span>
+            <span>{selectedPackage ? `${formatCurrency(Number(selectedPackage.pricePerPerson))} × ${payingGuests}${days > 1 ? ` × ${days} days` : ''}` : '-'}</span>
           </div>
+          {amenityTotal > 0 && (
+            <div className="flex justify-between">
+              <span className="text-muted">Add-ons</span>
+              <span>{formatCurrency(amenityTotal)}</span>
+            </div>
+          )}
           <div className="border-t pt-2 flex justify-between font-semibold text-base">
             <span>Total</span>
             <span className="text-ink">{formatCurrency(totalAmount)}</span>
