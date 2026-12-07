@@ -1,0 +1,6 @@
+# Secrets never go into the image (the frontend reads no env file anyway).
+.env
+.env.*
+# The image runs its own npm install; host packages (built for macOS/Windows) must not overwrite it.
+node_modules
+dist

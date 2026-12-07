@@ -353,6 +353,14 @@ async def create_booking(body: CreateBookingRequest, user=Depends(get_current_us
     await db.refresh(booking)
 
     await _enqueue_booking_message(db, booking, "booking-confirmed", getattr(user, "id", None))
+    booking_id = booking.id
+    try:
+        from app.services.crm_emails import queue_booking_email
+        await queue_booking_email(db, booking_id, "booking-confirmation", user_id=getattr(user, "id", None))
+    except Exception:
+        await db.rollback()  # an email problem never undoes a booking; the email log shows it
+    booking = await db.get(Booking, booking_id)
+    await db.refresh(booking)
     return row_to_dict(booking, rels={"guest", "room"})
 
 

@@ -34,6 +34,8 @@ _GUEST_SOURCE = {
     "WHATSAPP": GuestSource.WHATSAPP,
     "WALK_IN": GuestSource.WALK_IN,
     "REFERRAL": GuestSource.REFERRAL,
+    "AI_CALL": GuestSource.PHONE,
+    "AI_CHAT": GuestSource.ONLINE,
 }
 
 
@@ -77,6 +79,24 @@ def _can_play(user, enquiry: Enquiry) -> bool:
     return _role(user) == "ADMIN" or enquiry.takenByUserId == getattr(user, "id", None)
 
 
+async def _calls(db: AsyncSession, enquiry_id: str) -> list[dict]:
+    from app.models import VoiceCall
+    rows = (await db.execute(
+        select(VoiceCall).where(VoiceCall.enquiryId == enquiry_id).order_by(VoiceCall.startedAt.desc())
+    )).scalars().all()
+    return [
+        {
+            "id": row.id,
+            "startedAt": row.startedAt.isoformat() if row.startedAt else None,
+            "durationSec": row.durationSec,
+            "direction": row.direction,
+            "shortSummary": row.shortSummary,
+            "recordingState": row.recordingState,
+        }
+        for row in rows
+    ]
+
+
 def _public(enquiry: Enquiry, user, recordings: list[EnquiryRecording] | None = None) -> dict:
     data = row_to_dict(enquiry, rels=set())
     taken = enquiry.takenBy
@@ -107,6 +127,7 @@ class EnquiryBody(BaseModel):
     adults: int = 1
     children: int = 0
     interest: Optional[str] = None
+    foodPreference: Optional[str] = None
     budget: Optional[float] = None
     heardAbout: Optional[str] = None
     callDirection: str = "INCOMING"
@@ -130,6 +151,7 @@ class EnquiryPatch(BaseModel):
     adults: Optional[int] = None
     children: Optional[int] = None
     interest: Optional[str] = None
+    foodPreference: Optional[str] = None
     budget: Optional[float] = None
     heardAbout: Optional[str] = None
     callDirection: Optional[str] = None
@@ -171,6 +193,8 @@ def _fill(enquiry: Enquiry, body: EnquiryBody | EnquiryPatch, fields: set[str]) 
         enquiry.children = body.children
     if "interest" in fields:
         enquiry.interest = body.interest
+    if "foodPreference" in fields:
+        enquiry.foodPreference = (body.foodPreference or "").strip() or None
     if "budget" in fields:
         enquiry.budget = Decimal(str(body.budget)) if body.budget is not None else None
     if "heardAbout" in fields:
@@ -305,7 +329,7 @@ async def create_enquiry(body: EnquiryBody, user=Depends(get_current_user), db: 
 @router.get("/{id}")
 async def get_enquiry(id: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     enquiry = await _load(db, id)
-    return _public(enquiry, user, await _recordings(db, id))
+    return {**_public(enquiry, user, await _recordings(db, id)), "calls": await _calls(db, id)}
 
 
 @router.patch("/{id}")
@@ -314,7 +338,7 @@ async def update_enquiry(id: str, body: EnquiryPatch, user=Depends(get_current_u
     _fill(enquiry, body, set(body.model_fields_set))
     await db.commit()
     enquiry = await _load(db, id)
-    return _public(enquiry, user, await _recordings(db, id))
+    return {**_public(enquiry, user, await _recordings(db, id)), "calls": await _calls(db, id)}
 
 
 @router.post("/{id}/guest")

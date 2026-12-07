@@ -79,6 +79,9 @@ class EnquirySource(str, enum.Enum):
     INSTAGRAM = "INSTAGRAM"
     REFERRAL = "REFERRAL"
     OTHER = "OTHER"
+    # Taken by the Zoft AI assistant on a phone call or in the website chat (migration 009).
+    AI_CALL = "AI_CALL"
+    AI_CHAT = "AI_CHAT"
 
 
 class EnquiryStatus(str, enum.Enum):
@@ -897,8 +900,13 @@ class Enquiry(Base):
     status: Mapped[EnquiryStatus] = mapped_column(SAEnum(EnquiryStatus, name="EnquiryStatus"), default=EnquiryStatus.NEW)
     nextFollowUpAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Veg / non-veg / Jain, mixes and allergies, as the guest said it.
+    foodPreference: Mapped[str | None] = mapped_column(Text, nullable=True)
     guestId: Mapped[str | None] = mapped_column(String, ForeignKey("Guest.id"), nullable=True)
     bookingId: Mapped[str | None] = mapped_column(String, ForeignKey("Booking.id"), nullable=True)
+    # Set when the Zoft AI assistant took the enquiry: its table row, and the call it came from.
+    zoftRecordId: Mapped[str | None] = mapped_column(String, nullable=True)
+    zoftCallId: Mapped[str | None] = mapped_column(String, nullable=True)
     createdAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
     updatedAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -912,6 +920,8 @@ class Enquiry(Base):
         Index("Enquiry_nextFollowUpAt_idx", "nextFollowUpAt"),
         Index("Enquiry_takenByUserId_idx", "takenByUserId"),
         Index("Enquiry_callAt_idx", "callAt"),
+        Index("Enquiry_zoftRecordId_uidx", "zoftRecordId", unique=True),
+        Index("Enquiry_zoftCallId_idx", "zoftCallId"),
     )
 
 
@@ -932,6 +942,173 @@ class EnquiryRecording(Base):
     __table_args__ = (
         Index("EnquiryRecording_enquiryId_idx", "enquiryId"),
     )
+
+
+class VoiceCall(Base):
+    """A call the Zoft AI assistant answered or made, copied from Zoft by the worker (migration 009).
+
+    Zoft stays the source: rows are matched on zoftCallId and refreshed, never deleted by the sync.
+    The recording is copied once into uploads/call-recordings (MP3 when ffmpeg is present).
+    """
+    __tablename__ = "VoiceCall"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    zoftCallId: Mapped[str] = mapped_column(String, nullable=False)
+    ultravoxCallId: Mapped[str | None] = mapped_column(String, nullable=True)
+    twilioCallSid: Mapped[str | None] = mapped_column(String, nullable=True)
+    direction: Mapped[str] = mapped_column(String, nullable=False)
+    # The Zoft assistant (agent) that took the call, and the exact published version of its instructions.
+    agentId: Mapped[str | None] = mapped_column(String, nullable=True)
+    agentVersionId: Mapped[str | None] = mapped_column(String, nullable=True)
+    fromNumber: Mapped[str | None] = mapped_column(String, nullable=True)
+    toNumber: Mapped[str | None] = mapped_column(String, nullable=True)
+    customerName: Mapped[str | None] = mapped_column(String, nullable=True)
+    startedAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    durationSec: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    billedSec: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    status: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Phone-company status (Twilio/Plivo) and the AI side's status, kept apart for audits.
+    carrierStatus: Mapped[str | None] = mapped_column(String, nullable=True)
+    aiStatus: Mapped[str | None] = mapped_column(String, nullable=True)
+    telephonyProvider: Mapped[str | None] = mapped_column(String, nullable=True)
+    handledBy: Mapped[str | None] = mapped_column(String, nullable=True)
+    callbackCount: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    shortSummary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    transcript: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sentiment: Mapped[str | None] = mapped_column(Text, nullable=True)
+    enquiryId: Mapped[str | None] = mapped_column(String, ForeignKey("Enquiry.id"), nullable=True)
+    guestId: Mapped[str | None] = mapped_column(String, ForeignKey("Guest.id"), nullable=True)
+    # PENDING (not copied yet), STORED, NONE (Zoft never had one), FAILED (gave up).
+    recordingState: Mapped[str] = mapped_column(String, default="PENDING", server_default="PENDING")
+    recordingFilename: Mapped[str | None] = mapped_column(String, nullable=True)
+    recordingMime: Mapped[str | None] = mapped_column(String, nullable=True)
+    recordingBytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    recordingAttempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    recordingError: Mapped[str | None] = mapped_column(Text, nullable=True)
+    zoftUpdatedAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Zoft's record as last received (internal costs and short-lived links removed), kept for audits.
+    zoftRecord: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    createdAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+    updatedAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    enquiry: Mapped["Enquiry | None"] = relationship(lazy="noload")
+    guest: Mapped["Guest | None"] = relationship(lazy="noload")
+    legs: Mapped[list["VoiceCallLeg"]] = relationship(back_populates="call", lazy="noload")
+
+    __table_args__ = (
+        Index("VoiceCall_zoftCallId_uidx", "zoftCallId", unique=True),
+        Index("VoiceCall_ultravoxCallId_idx", "ultravoxCallId"),
+        Index("VoiceCall_twilioCallSid_idx", "twilioCallSid"),
+        Index("VoiceCall_startedAt_idx", "startedAt"),
+        Index("VoiceCall_enquiryId_idx", "enquiryId"),
+        Index("VoiceCall_guestId_idx", "guestId"),
+        Index("VoiceCall_fromNumber_idx", "fromNumber"),
+        Index("VoiceCall_recordingState_idx", "recordingState"),
+        Index("VoiceCall_agentId_idx", "agentId"),
+    )
+
+
+class VoiceCallLeg(Base):
+    """A follow-up leg of a Zoft call: a staff call-back (or Dialer call) made from Zoft, with its own recording."""
+    __tablename__ = "VoiceCallLeg"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    zoftLegId: Mapped[str] = mapped_column(String, nullable=False)
+    callId: Mapped[str] = mapped_column(String, ForeignKey("VoiceCall.id"), nullable=False)
+    kind: Mapped[str | None] = mapped_column(String, nullable=True)
+    provider: Mapped[str | None] = mapped_column(String, nullable=True)
+    staffName: Mapped[str | None] = mapped_column(String, nullable=True)
+    fromNumber: Mapped[str | None] = mapped_column(String, nullable=True)
+    toNumber: Mapped[str | None] = mapped_column(String, nullable=True)
+    status: Mapped[str | None] = mapped_column(String, nullable=True)
+    startedAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    answeredAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    endedAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    durationSec: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    shortSummary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    transcript: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    recordingUrl: Mapped[str | None] = mapped_column(String, nullable=True)
+    recordingState: Mapped[str] = mapped_column(String, default="NONE", server_default="NONE")
+    recordingFilename: Mapped[str | None] = mapped_column(String, nullable=True)
+    recordingMime: Mapped[str | None] = mapped_column(String, nullable=True)
+    recordingBytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    recordingAttempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    recordingError: Mapped[str | None] = mapped_column(Text, nullable=True)
+    createdAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+    updatedAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    call: Mapped["VoiceCall"] = relationship(back_populates="legs", lazy="noload")
+
+    __table_args__ = (
+        Index("VoiceCallLeg_zoftLegId_uidx", "zoftLegId", unique=True),
+        Index("VoiceCallLeg_callId_idx", "callId"),
+        Index("VoiceCallLeg_recordingState_idx", "recordingState"),
+    )
+
+
+class EmailOutbox(Base):
+    """Every email the CRM sends (through the Zoft email flow): booking confirmations, day-before
+    reminders and new-call alerts. One row per email, never deleted, so it doubles as the email log."""
+    __tablename__ = "EmailOutbox"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    # Who it was for, and where it actually went (a test inbox while EMAIL_TEST_RECIPIENT is set).
+    intendedTo: Mapped[str | None] = mapped_column(String, nullable=True)
+    toEmail: Mapped[str | None] = mapped_column(String, nullable=True)
+    subject: Mapped[str] = mapped_column(String, nullable=False)
+    html: Mapped[str] = mapped_column(Text, nullable=False)
+    # PENDING, SENT, FAILED (gave up after retries), SKIPPED (off, no address, ...).
+    status: Mapped[str] = mapped_column(String, default="PENDING", server_default="PENDING")
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    providerMessageId: Mapped[str | None] = mapped_column(String, nullable=True)
+    relatedType: Mapped[str | None] = mapped_column(String, nullable=True)
+    relatedId: Mapped[str | None] = mapped_column(String, nullable=True)
+    idempotencyKey: Mapped[str] = mapped_column(String, nullable=False)
+    createdByUserId: Mapped[str | None] = mapped_column(String, ForeignKey("User.id"), nullable=True)
+    sentAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    createdAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+    updatedAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        Index("EmailOutbox_idempotencyKey_uidx", "idempotencyKey", unique=True),
+        Index("EmailOutbox_status_idx", "status"),
+        Index("EmailOutbox_related_idx", "relatedType", "relatedId"),
+        Index("EmailOutbox_createdAt_idx", "createdAt"),
+    )
+
+
+class SyncRun(Base):
+    """One Zoft sync run that changed something or failed (quiet runs only update SyncState)."""
+    __tablename__ = "SyncRun"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    job: Mapped[str] = mapped_column(String, nullable=False)
+    startedAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    finishedAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    triggeredByUserId: Mapped[str | None] = mapped_column(String, ForeignKey("User.id"), nullable=True)
+    result: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        Index("SyncRun_startedAt_idx", "startedAt"),
+        Index("SyncRun_job_idx", "job"),
+    )
+
+
+class SyncState(Base):
+    """One row per background sync (name 'zoft'): when it last ran, and what it found."""
+    __tablename__ = "SyncState"
+
+    name: Mapped[str] = mapped_column(String, primary_key=True)
+    lastRunAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    lastSuccessAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    lastError: Mapped[str | None] = mapped_column(Text, nullable=True)
+    lastResult: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    updatedAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
 class ResortProfile(Base):

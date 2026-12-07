@@ -182,6 +182,34 @@ If `./srinamo-uploads-backup` is already a current copy, skip the first line. Af
 
 There is no scheduled backup job. Run the dump and the uploads copy on a cadence you control.
 
+## Zoft AI assistant (calls, transcripts, recordings)
+
+The resort's phone and website assistant runs on Zoft. The worker copies its work into the CRM with a read-only Zoft key (it can read this resort's calls and enquiry table, nothing else):
+
+- **Every 2 minutes:** new rows of the Zoft table "Enquiries and booking requests" become CRM enquiries (source *AI assistant call* or *AI assistant chat*, status New, follow-up due now). Food preference has its own field.
+- **Every 5 minutes:** the calls of every assistant listed in `ZOFT_AGENT_ID` / `ZOFT_AGENT_IDS` are saved in **AI calls**, linked to the enquiry saved on that call (Zoft's Call ID). Each call keeps its summary, transcript, what the AI did with its tools (for example the enquiry details it saved), the assistant and the exact version of its instructions, phone-line and AI statuses, billed seconds, any staff call-backs made from Zoft (with their own recordings and transcripts), and a copy of Zoft's own record for audits (internal costs and short-lived links removed). Recordings are copied once into `/app/uploads/call-recordings` (same volume and backups as staff recordings) and turned into small MP3s with ffmpeg (a 4-minute call is about 1 MB). Zoft "Talk here" test calls are skipped.
+- Admin and reception can open calls and play recordings. Every transcript opened, recording played and export is logged. Admins get **AI calls > Call log** (filter by action, person and dates; download as CSV), a CSV of the call history, a **Sync runs** tab (every run that copied something, failed or warned, kept 180 days), the sync status with a completeness check (calls Zoft listed but missing from the CRM, and a warning if Zoft's 200-call window may have hidden older calls), and a **Sync now** button.
+
+Setup: put the `ZOFT_*` lines Zoft gives you into `.env` (see `.env.example`), set `ZOFT_SYNC_ENABLED=true`, then run migration `009_zoft_calls` and rebuild (the worker now mounts `uploads_data` and the image includes ffmpeg):
+
+```bash
+docker compose build backend worker
+docker compose run --rm backend python -m alembic upgrade head
+docker compose up -d
+```
+
+The key expires once a year; when **AI calls** says Zoft refused the key, ask Zoft for a new one. Nothing is deleted from the CRM when the sync stops.
+
+## Emails
+
+With `EMAIL_ENABLED=true` and the `ZOFT_EMAIL_*` lines set, the CRM emails through the Zoft "SriNamo CRM emails" flow (it checks the shared secret and sends from the Gmail connected in Zoft):
+
+- **Booking confirmation** to the guest as soon as a booking is saved (dates, guests, rooms, package, add-ons, total, paid and balance).
+- **Day-before reminder** to the guest at 09:00 IST (and 17:00 IST for late bookings) for confirmed stays starting tomorrow, once per booking.
+- **New-call alert** to the resort email in **Settings > Resort info** when the AI assistant finishes a call: caller, number, what they asked for, summary and a link to the call. It waits up to 3 minutes for the enquiry saved on that call so the details are included.
+
+Guests without an email address are logged as skipped. A failed send is retried every 2 minutes (3 attempts). Admins see every email (sent, failed, skipped), preview it, send it again and send a test under **Emails**. While `EMAIL_TEST_RECIPIENT` is set, every email goes to that inbox instead and its subject says who it was for. An email problem never blocks saving a booking.
+
 ## WhatsApp
 
 Staff buttons in the CRM enqueue a message, check consent and DND, then POST to `{N8N_WEBHOOK_BASE}/{templateKey}` with `X-Webhook-Secret` when `WHATSAPP_ENABLED=true`. Import `n8n/workflows/booking-confirmation.json`, `checkin-reminder.json`, and `review-ask.json`. The send step is a placeholder: connect your own WhatsApp node in n8n. No Meta token is required in the PMS. When the flag is false, the outbox row is skipped.

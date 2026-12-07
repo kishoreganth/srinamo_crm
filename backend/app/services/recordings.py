@@ -49,6 +49,54 @@ def store_recording(content: bytes) -> tuple[str, str, str]:
     return filename, mime, path
 
 
+async def _to_mp3(content: bytes) -> bytes | None:
+    """Mono 32 kbps MP3 (about 0.25 MB a minute). None when ffmpeg is missing or fails."""
+    import asyncio
+    import shutil
+    import tempfile
+
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return None
+    with tempfile.TemporaryDirectory(prefix="rec-") as tmp:
+        src = os.path.join(tmp, "in")
+        dst = os.path.join(tmp, "out.mp3")
+        with open(src, "wb") as handle:
+            handle.write(content)
+        proc = await asyncio.create_subprocess_exec(
+            ffmpeg, "-nostdin", "-loglevel", "error", "-y", "-i", src,
+            "-ac", "1", "-ar", "16000", "-b:a", "32k", "-f", "mp3", dst,
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+        )
+        try:
+            code = await asyncio.wait_for(proc.wait(), timeout=300)
+        except asyncio.TimeoutError:
+            proc.kill()
+            return None
+        if code != 0 or not os.path.isfile(dst):
+            return None
+        with open(dst, "rb") as handle:
+            out = handle.read()
+    return out if sniff_audio(out) == (".mp3", "audio/mpeg") else None
+
+
+async def store_synced_recording(content: bytes) -> tuple[str, str, int]:
+    """Keep a recording copied from Zoft. Converted to MP3 when it isn't one already."""
+    sniffed = sniff_audio(content)
+    if not sniffed:
+        raise ValueError("Zoft sent something that is not mp3, m4a, wav, ogg or webm audio")
+    ext, mime = sniffed
+    if ext != ".mp3":
+        small = await _to_mp3(content)
+        if small:
+            content, ext, mime = small, ".mp3", "audio/mpeg"
+    filename = f"{uuid.uuid4().hex}{ext}"
+    os.makedirs(RECORDING_DIR, exist_ok=True)
+    with open(os.path.join(RECORDING_DIR, filename), "wb") as handle:
+        handle.write(content)
+    return filename, mime, len(content)
+
+
 def recording_path(filename: str) -> str:
     name = os.path.basename(filename or "")
     if not SAFE_NAME.match(name):

@@ -35,6 +35,29 @@ class Settings(BaseSettings):
     # TEMPORARY: owner must confirm the rate before real billing
     GST_TOTAL_PERCENT: float = 0
     CALL_RECORDING_MAX_BYTES: int = 25 * 1024 * 1024
+    # Zoft AI assistant: the worker pulls its enquiries, calls, transcripts and recordings
+    # with a read-only key (voice:view + tables:view, this resort's project only).
+    ZOFT_SYNC_ENABLED: bool = False
+    ZOFT_API_BASE: str = "https://api.flow.zoft.ai/api"
+    ZOFT_API_KEY: str = ""
+    ZOFT_PROJECT_ID: str = ""
+    ZOFT_AGENT_ID: str = ""
+    # More assistants in the same Zoft project (for example a day-before reminder caller), comma-separated.
+    ZOFT_AGENT_IDS: str = ""
+    ZOFT_ENQUIRY_TABLE_ID: str = ""
+    # Zoft "Talk here" browser test calls are skipped unless this is true.
+    ZOFT_SYNC_TEST_CALLS: bool = False
+    # Largest recording downloaded from Zoft (WAV, about 5.6 MB a minute) before it is
+    # turned into a small MP3. A file kept as WAV (no ffmpeg) is refused above this.
+    ZOFT_RECORDING_MAX_BYTES: int = 400 * 1024 * 1024
+    # Emails (booking confirmation, day-before reminder, new-call alert) go out through the Zoft
+    # "SriNamo CRM emails" flow, which checks ZOFT_EMAIL_SECRET and sends from its Gmail.
+    EMAIL_ENABLED: bool = False
+    ZOFT_EMAIL_WEBHOOK_URL: str = ""
+    ZOFT_EMAIL_SECRET: str = ""
+    EMAIL_SENDER_NAME: str = "SriNamo Farms"
+    # While testing: every email goes to this inbox instead (subject says who it was for).
+    EMAIL_TEST_RECIPIENT: str = ""
 
 
 @lru_cache

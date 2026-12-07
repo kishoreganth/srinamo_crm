@@ -40,6 +40,8 @@ from app.routers import (
     feedback,
     enquiries,
     settings,
+    calls,
+    emails,
 )
 
 
@@ -114,6 +116,8 @@ app.include_router(feedback.router)
 app.include_router(enquiries.router)
 app.include_router(settings.router)
 app.include_router(exports.router)
+app.include_router(calls.router)
+app.include_router(emails.router)
 
 
 @app.get("/uploads/id-documents/{filename}")

@@ -155,11 +155,50 @@ async def enqueue_birthdays(ctx):
         await db.commit()
 
 
+_zoft_factory = None
+
+
+def _zoft_sessions():
+    """One engine for the Zoft jobs: they run every few minutes, so a new pool per run would leak connections."""
+    global _zoft_factory
+    if _zoft_factory is None:
+        _zoft_factory = _session_factory()
+    return _zoft_factory
+
+
+async def send_pending_emails(ctx):
+    """Retry emails that could not be sent straight away (every 2 minutes, 3 attempts each)."""
+    from app.services.email import process_pending
+    async with _zoft_sessions()() as db:
+        return {"sent": await process_pending(db)}
+
+
+async def send_checkin_reminder_emails(ctx):
+    """Email guests whose stay starts tomorrow (09:00 and 17:00 IST; each booking once)."""
+    from app.services.crm_emails import queue_checkin_reminders
+    async with _zoft_sessions()() as db:
+        return {"queued": await queue_checkin_reminders(db)}
+
+
+async def sync_zoft_enquiries(ctx):
+    """New enquiries the Zoft AI assistant saved (every 2 minutes)."""
+    from app.services.zoft_sync import run_job
+    async with _zoft_sessions()() as db:
+        return await run_job(db, "zoft_enquiries")
+
+
+async def sync_zoft_calls(ctx):
+    """The assistant's calls, transcripts and recordings (every 5 minutes)."""
+    from app.services.zoft_sync import run_job
+    async with _zoft_sessions()() as db:
+        return await run_job(db, "zoft_calls")
+
+
 class WorkerSettings:
     redis_settings = _redis()
     # Cron times below are IST, not the container's UTC clock.
     timezone = ZoneInfo("Asia/Kolkata")
-    functions = [process_pending_outbox, enqueue_prearrival, enqueue_birthdays, sync_ical_feeds]
+    functions = [process_pending_outbox, enqueue_prearrival, enqueue_birthdays, sync_ical_feeds, sync_zoft_enquiries, sync_zoft_calls, send_pending_emails, send_checkin_reminder_emails]
     cron_jobs = [
         # every 5 minutes
         # arq cron format via cron()
@@ -177,6 +216,10 @@ try:
         cron(enqueue_prearrival, hour={8}, minute={0}),
         cron(enqueue_birthdays, hour={8}, minute={0}),
         cron(sync_ical_feeds, minute={0, 15, 30, 45}),
+        cron(sync_zoft_enquiries, minute=set(range(0, 60, 2)), run_at_startup=True),
+        cron(sync_zoft_calls, minute=set(range(1, 60, 5)), timeout=900),
+        cron(send_pending_emails, minute=set(range(1, 60, 2))),
+        cron(send_checkin_reminder_emails, hour={9, 17}, minute={0}),
     ]
 except Exception:
     pass

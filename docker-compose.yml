@@ -80,7 +80,8 @@ services:
       - ./frontend/src:/app/src
 
   # Sends the backend's queued messages: retries every 5 minutes, check-in
-  # reminders and birthday wishes at 08:00 IST, iCal sync every 15 minutes.
+  # reminders and birthday wishes at 08:00 IST, iCal sync every 15 minutes,
+  # Zoft AI assistant enquiries every 2 minutes and calls/recordings every 5.
   worker:
     build:
       context: ./backend
@@ -97,6 +98,9 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    # Same volume as the backend: recordings the worker copies from Zoft must be playable there.
+    volumes:
+      - uploads_data:/app/uploads
 
   # WhatsApp workflows: generated into n8n/workflows, loaded with n8n/import-workflows.sh.
   # n8n 2.x has no basic auth: the first visit to the editor creates the owner account.

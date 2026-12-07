@@ -25,6 +25,9 @@ const LeadsPage = lazy(() => import('@/pages/leads'));
 const EnquiriesPage = lazy(() => import('@/pages/enquiries/index'));
 const NewEnquiryPage = lazy(() => import('@/pages/enquiries/new'));
 const EnquiryDetailPage = lazy(() => import('@/pages/enquiries/[id]'));
+const CallsPage = lazy(() => import('@/pages/calls/index'));
+const CallDetailPage = lazy(() => import('@/pages/calls/[id]'));
+const EmailsPage = lazy(() => import('@/pages/emails'));
 const PartnersPage = lazy(() => import('@/pages/partners'));
 const EventsPage = lazy(() => import('@/pages/events'));
 
@@ -49,6 +52,8 @@ const routes: Record<string, { component: React.LazyExoticComponent<React.Compon
   '/bookings': { component: BookingsPage, title: 'Bookings' },
   '/enquiries/new': { component: NewEnquiryPage, title: 'New enquiry' },
   '/enquiries': { component: EnquiriesPage, title: 'Enquiry' },
+  '/calls': { component: CallsPage, title: 'AI calls' },
+  '/emails': { component: EmailsPage, title: 'Emails' },
   '/leads': { component: LeadsPage, title: 'Leads' },
   '/events': { component: EventsPage, title: 'Events' },
   '/partners': { component: PartnersPage, title: 'Partners' },
@@ -70,6 +75,7 @@ function resolveRoute(path: string): { component: React.LazyExoticComponent<Reac
   if (path.startsWith('/bookings/')) return { component: BookingDetailPage, title: 'Booking Details' };
   if (path.startsWith('/enquiries/new')) return routes['/enquiries/new'];
   if (path.startsWith('/enquiries/')) return { component: EnquiryDetailPage, title: 'Enquiry' };
+  if (path.startsWith('/calls/')) return { component: CallDetailPage, title: 'AI call' };
   if (path.startsWith('/guests/') && path !== '/guests') return { component: GuestDetailPage, title: 'Guest Profile' };
   if (path.startsWith('/billing/') && path !== '/billing') return { component: BillingPage, title: 'Billing' };
   if (path.startsWith('/restaurant/kitchen')) return routes['/restaurant/kitchen'];
@@ -77,7 +83,7 @@ function resolveRoute(path: string): { component: React.LazyExoticComponent<Reac
   return routes['/dashboard'];
 }
 
-const adminOnlyRoutes = ['/reports', '/leads', '/events', '/partners', '/settings'];
+const adminOnlyRoutes = ['/reports', '/leads', '/events', '/partners', '/settings', '/emails'];
 
 class PageBoundary extends Component<{ children: ReactNode; resetKey: string }, { error: Error | null }> {
   state = { error: null as Error | null };
@@ -131,6 +137,8 @@ export default function AppLayout() {
     pageProps.bookingId = effectivePath.replace('/bookings/', '');
   } else if (effectivePath.startsWith('/enquiries/') && effectivePath !== '/enquiries/new') {
     pageProps.enquiryId = effectivePath.replace('/enquiries/', '');
+  } else if (effectivePath.startsWith('/calls/')) {
+    pageProps.callId = effectivePath.replace('/calls/', '');
   } else if (effectivePath.startsWith('/guests/') && effectivePath !== '/guests') {
     pageProps.guestId = effectivePath.replace('/guests/', '');
   } else if (effectivePath.startsWith('/billing/') && effectivePath !== '/billing') {

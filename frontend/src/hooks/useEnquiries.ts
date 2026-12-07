@@ -9,6 +9,16 @@ export interface EnquiryRecording {
   createdAt?: string | null;
 }
 
+/** A Zoft AI assistant call linked to this enquiry (full detail comes from /calls/:id). */
+export interface EnquiryCall {
+  id: string;
+  startedAt?: string | null;
+  durationSec?: number | null;
+  direction: string;
+  shortSummary?: string | null;
+  recordingState: string;
+}
+
 export interface EnquiryMatch {
   type: 'guest' | 'lead' | 'enquiry';
   id: string;
@@ -28,6 +38,7 @@ export interface Enquiry {
   adults: number;
   children: number;
   interest?: string | null;
+  foodPreference?: string | null;
   budget?: number | null;
   heardAbout?: string | null;
   callDirection: string;
@@ -42,6 +53,8 @@ export interface Enquiry {
   bookingId?: string | null;
   canPlay?: boolean;
   recordings?: EnquiryRecording[];
+  zoftCallId?: string | null;
+  calls?: EnquiryCall[];
   createdAt?: string;
 }
 

@@ -21,6 +21,8 @@ import {
   Handshake,
   Gift,
   Target,
+  PhoneCall,
+  Mail,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/auth.store';
@@ -31,6 +33,7 @@ const navItems = [
   { path: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { path: '/bookings', label: 'Bookings', icon: BookOpen },
   { path: '/enquiries', label: 'Enquiry', icon: Phone },
+  { path: '/calls', label: 'AI calls', icon: PhoneCall },
   { path: '/leads', label: 'Leads', icon: Target, adminOnly: true },
   { path: '/events', label: 'Events', icon: Gift, adminOnly: true },
   { path: '/partners', label: 'Partners', icon: Handshake, adminOnly: true },
@@ -43,6 +46,7 @@ const navItems = [
   { path: '/activities', label: 'Activities', icon: Sparkles },
   { path: '/billing', label: 'Billing', icon: Receipt },
   { path: '/reports', label: 'Reports', icon: BarChart3, adminOnly: true },
+  { path: '/emails', label: 'Emails', icon: Mail, adminOnly: true },
   { path: '/settings', label: 'Settings', icon: Settings, adminOnly: true },
 ];
 
