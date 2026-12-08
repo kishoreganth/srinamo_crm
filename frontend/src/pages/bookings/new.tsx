@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -38,6 +38,19 @@ const guestSchema = z.object({
   preferredLanguage: z.enum(['en', 'ta']).default('en'),
 });
 
+/** Children's ages written in an enquiry's notes ("Details: Children ages 10 and 8", "kids aged 3"),
+ * or null when the notes give none. */
+function childAgesFromNotes(notes?: string | null): number[] | null {
+  if (!notes) return null;
+  for (const line of notes.split('\n')) {
+    const part = line.match(/\bage[sd]?\b(.*)/i);
+    if (!part) continue;
+    const ages = (part[1].match(/\b\d{1,2}\b/g) ?? []).map(Number).filter((a) => a < 18);
+    if (ages.length) return ages;
+  }
+  return null;
+}
+
 export default function NewBookingPage() {
   const [savingBooking, setSavingBooking] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
@@ -47,6 +60,9 @@ export default function NewBookingPage() {
   const [checkOut, setCheckOut] = useState('');
   const [people, setPeople] = useState(1);
   const [underFive, setUnderFive] = useState(0);
+  // Children from an enquiry: how many, and their ages if the notes give them.
+  const [enquiryKids, setEnquiryKids] = useState<{ count: number; ages: number[] | null } | null>(null);
+  const kidsApplied = useRef(false);
   const [packageId, setPackageId] = useState('');
   const [amenityQty, setAmenityQty] = useState<Record<string, number>>({});
   const [extraGuests, setExtraGuests] = useState<string[]>([]);
@@ -68,10 +84,13 @@ export default function NewBookingPage() {
   const { data: allRooms } = useRooms();
   const { data: roomTypes } = useRoomTypes();
   const roomTypeFilter = selectedRoomType && selectedRoomType !== 'all' ? selectedRoomType : undefined;
+  const enquiryId = new URLSearchParams(window.location.search).get('enquiry');
+  const [heldRoomIds, setHeldRoomIds] = useState<string[]>([]);
   const { data: availableRooms } = useAvailableRooms(
     datesInverted ? undefined : stayCheckIn,
     datesInverted ? undefined : stayCheckOut,
     roomTypeFilter,
+    enquiryId,
   );
   const { data: amenities } = useAmenities();
   const { data: packages } = usePackages();
@@ -82,23 +101,23 @@ export default function NewBookingPage() {
 
   const guestForm = useForm({ resolver: zodResolver(guestSchema) });
 
-  const enquiryId = new URLSearchParams(window.location.search).get('enquiry');
-
   useEffect(() => {
     if (!enquiryId) return;
     let cancelled = false;
     api.get(`/enquiries/${enquiryId}`).then((res) => {
       if (cancelled) return;
       const row = res.data as {
-        preferredCheckIn?: string; preferredCheckOut?: string; adults?: number; children?: number;
-        source?: string; guestId?: string; phone?: string;
+        preferredCheckIn?: string; preferredCheckOut?: string; adults?: number; children?: number; notes?: string | null;
+        source?: string; guestId?: string; phone?: string; hold?: { roomIds?: string[] } | null;
       };
+      if (row.hold?.roomIds?.length) setHeldRoomIds(row.hold.roomIds);
       if (row.preferredCheckIn) setCheckIn(String(row.preferredCheckIn).slice(0, 10));
       if (row.preferredCheckOut) setCheckOut(String(row.preferredCheckOut).slice(0, 10));
       const adults = row.adults ?? 1;
       const children = row.children ?? 0;
       setPeople(Math.max(adults + children, 1));
-      setUnderFive(children);
+      // Not every child is under the free age: the 'Children under' count is set below, from their ages.
+      setEnquiryKids({ count: children, ages: childAgesFromNotes(row.notes) });
       const sourceMap: Record<string, string> = { PHONE: 'PHONE', WHATSAPP: 'WHATSAPP', WALK_IN: 'WALK_IN', REFERRAL: 'REFERRAL' };
       if (row.source && sourceMap[row.source]) setSource(sourceMap[row.source]);
       if (row.guestId) {
@@ -111,6 +130,15 @@ export default function NewBookingPage() {
     }).catch((err) => toast.error(errorMessage(err, 'Could not load the enquiry')));
     return () => { cancelled = true; };
   }, [enquiryId]);
+
+  // Children from an enquiry are paying guests unless their ages are known to be under the free age.
+  // Applied once, when both the enquiry and the booking rules have loaded, so a later edit is kept.
+  useEffect(() => {
+    if (!enquiryKids || !rules || kidsApplied.current) return;
+    kidsApplied.current = true;
+    const free = enquiryKids.ages ? enquiryKids.ages.filter((a) => a < freeAge).length : 0;
+    setUnderFive(Math.min(free, enquiryKids.count));
+  }, [enquiryKids, rules, freeAge]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -125,6 +153,13 @@ export default function NewBookingPage() {
       if (room) setSelectedRooms((list) => (list.some((item) => item.id === room.id) ? list : [room]));
     }
   }, [allRooms]);
+
+  // Converting a reservation: start with the rooms the AI assistant held for this guest.
+  useEffect(() => {
+    if (!heldRoomIds.length || !allRooms?.length) return;
+    const held = allRooms.filter((room) => heldRoomIds.includes(room.id));
+    if (held.length) setSelectedRooms(held);
+  }, [allRooms, heldRoomIds]);
 
   const nights = checkIn && checkOut && !sameDay && !datesInverted ? getDaysBetween(checkIn, checkOut) : 0;
   // Each day of the stay is charged: 10 to 12 Dec is 2 days, a same-day visit is 1.
@@ -201,6 +236,7 @@ export default function NewBookingPage() {
         source: source as 'WALK_IN' | 'PHONE' | 'ONLINE' | 'OTA' | 'REFERRAL',
         specialRequests,
         companions: named.map((guestName) => ({ guestName })),
+        ...(enquiryId ? { enquiryId } : {}),
       });
       if (enquiryId && booking?.id) {
         await api.patch(`/enquiries/${enquiryId}`, { bookingId: booking.id, status: 'CONVERTED' });
@@ -314,6 +350,17 @@ export default function NewBookingPage() {
           <p className="text-xs text-muted">
             Under {freeAge} is free. Age {freeAge} and above is charged as an adult. Paying guests: {payingGuests}.
           </p>
+          {enquiryKids && enquiryKids.count > 0 && (
+            enquiryKids.ages ? (
+              <p className="text-xs text-muted">
+                From the enquiry: {enquiryKids.count === 1 ? '1 child' : `${enquiryKids.count} children`}, aged {enquiryKids.ages.join(' and ')}.
+              </p>
+            ) : (
+              <p className="text-xs text-warning">
+                The enquiry has {enquiryKids.count === 1 ? '1 child' : `${enquiryKids.count} children`} but no ages, so they are counted as paying. Ask their ages and enter how many are under {freeAge}.
+              </p>
+            )
+          )}
           <div className="space-y-2">
             <Label>Other guests (optional)</Label>
             <div className="flex gap-2">

@@ -1,0 +1,163 @@
+"""The Zoft AI assistant's live calls into the CRM during a call: room availability and unpaid
+reservation holds (app/services/reservations.py).
+
+Reached only with AGENT_API_KEY in the x-srinamo-agent-key header, and only when
+AGENT_API_ENABLED. Answers are written for the assistant to act on: outcomes the caller can do
+something about (no room, a past date, no mobile number) are 200 with ok=false and a message;
+only a wrong key, the API being off or a fault is an HTTP error. The Zoft tools send every value
+as text, so numbers are read leniently.
+"""
+from __future__ import annotations
+
+import asyncio
+import hmac
+import logging
+import re
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.database import get_db
+from app.services.reservations import StayError, check_availability, parse_stay, reserve
+from app.services.safety import client_ip, rate_limit
+
+log = logging.getLogger(__name__)
+router = APIRouter(prefix="/api/agent", tags=["AI assistant"])
+
+# Venue bookings are arranged by the team, never held by the assistant.
+TEAM_ONLY = re.compile(r"wedding|event|party|function|reception|conference", re.I)
+
+
+async def require_agent(request: Request) -> None:
+    settings = get_settings()
+    if not settings.AGENT_API_ENABLED or not settings.AGENT_API_KEY:
+        raise HTTPException(503, "The AI assistant API is switched off")
+    got = request.headers.get("x-srinamo-agent-key", "")
+    if not hmac.compare_digest(got.encode(), settings.AGENT_API_KEY.encode()):
+        raise HTTPException(401, "Wrong or missing assistant key")
+    await rate_limit(f"agent:{client_ip(request)}", 120, 60)
+
+
+class CallContext(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    ultravoxCallId: str = ""
+    twilioCallSid: str = ""
+    callerNumber: str = ""
+    direction: str = ""
+
+
+class StayBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    what_for: str = ""
+    check_in: str = ""
+    nights: str | int | None = None
+    check_out: str = ""
+    adults: str | int | None = None
+    children: str | int | None = None
+    room_type: str = ""  # a type the caller asked for, e.g. "Deluxe"; empty = best fit
+
+
+class ReserveBody(StayBody):
+    name: str = ""
+    phone: str = ""
+    email: str = ""
+    food_preference: str = ""
+    details: str = ""
+    language: str = ""
+    call: CallContext = CallContext()
+
+
+def _count(value) -> int:
+    if value is None:
+        return 0
+    if isinstance(value, int):
+        return max(value, 0)
+    match = re.search(r"\d+", str(value))
+    return int(match.group()) if match else 0
+
+
+def _stay(body: StayBody):
+    day = "day" in body.what_for.lower() and "stay" not in body.what_for.lower()
+    nights = _count(body.nights) if body.nights not in (None, "") else None
+    return parse_stay(body.check_in, nights, body.check_out or None, day_outing=day)
+
+
+@router.post("/availability", dependencies=[Depends(require_agent)])
+async def availability(body: StayBody, db: AsyncSession = Depends(get_db)):
+    try:
+        stay = _stay(body)
+        answer = await check_availability(db, stay, _count(body.adults), _count(body.children), body.room_type[:60])
+    except StayError as exc:
+        return {"ok": False, "available": False, "message": f"NOT CHECKED: {exc}. Ask the caller and check again."}
+    log.info("agent availability %s for %s people: %s", stay.text, answer.get("people"), answer["available"])
+    return answer
+
+
+@router.post("/reservations", dependencies=[Depends(require_agent)])
+async def reservations(body: ReserveBody, db: AsyncSession = Depends(get_db)):
+    if TEAM_ONLY.search(body.what_for or ""):
+        return {"ok": False, "reserved": False, "message": (
+            "NOT RESERVED: weddings, events and parties are arranged by the team, not held by phone. "
+            "Take an enquiry with save_enquiry and tell the caller the team will call them back."
+        )}
+    call_id = (body.call.ultravoxCallId or body.call.twilioCallSid or "").strip()[:200]
+    if not call_id:
+        # Holds only come from real calls. Chats and Zoft's publish tests (no call id) never hold rooms.
+        return {"ok": False, "reserved": False, "message": (
+            "NOT RESERVED: rooms can only be held during a phone call. Take an enquiry with save_enquiry "
+            "and tell the person the team will contact them to book."
+        )}
+    kwargs = dict(
+        adults=_count(body.adults), children=_count(body.children), name=body.name, phone=body.phone,
+        email=body.email, food=body.food_preference, what_for=body.what_for, details=body.details,
+        language=body.language, call_id=call_id, caller_number=body.call.callerNumber,
+        channel="phone", room_type=body.room_type[:60],
+    )
+    for attempt in (1, 2):
+        try:
+            answer = await reserve(db, stay=_stay(body), **kwargs)
+            break
+        except StayError as exc:
+            await db.rollback()
+            return {"ok": False, "reserved": False, "message": f"NOT RESERVED: {exc}."}
+        except DBAPIError as exc:  # a deadlock with a staff booking on the same rooms: try once more
+            await db.rollback()
+            if attempt == 2 or "deadlock" not in str(exc).lower():
+                raise
+    if answer.get("reserved") and answer.get("enquiryId"):
+        log.info("agent reservation for enquiry %s (call %s)", answer["enquiryId"], call_id or "-")
+        try:
+            from app.services.crm_emails import queue_reservation_alert
+            await queue_reservation_alert(db, answer["enquiryId"])
+        except Exception:  # the hold stands; the email outbox logs and retries its own failures
+            log.exception("could not queue the reservation alert for %s", answer["enquiryId"])
+            await db.rollback()
+    return answer
+
+
+async def _pull_enquiries_now() -> None:
+    """Run the Zoft enquiry sync right away. If a run is already going (it may have started before
+    the new row existed), wait briefly and try again, so the new enquiry is never left for the timer."""
+    from app.database import async_session
+    from app.services.zoft_sync import run_job
+
+    for attempt in range(4):
+        async with async_session() as db:
+            result = await run_job(db, "zoft_enquiries")
+        if result.get("skipped") != "already running":
+            log.info("instant enquiry pull: %s", result)
+            return
+        await asyncio.sleep(2)
+    log.warning("instant enquiry pull skipped: a sync kept running; the 2-minute pull will catch it")
+
+
+@router.post("/enquiries/sync", dependencies=[Depends(require_agent)])
+async def enquiry_saved(background: BackgroundTasks):
+    """The assistant's save_enquiry flow calls this right after it writes the enquiry row in Zoft.
+    The CRM then pulls new rows itself with its read-only key (nothing in the request is trusted),
+    so the enquiry shows up in seconds. Answers at once; the timed pull stays as the backup."""
+    background.add_task(_pull_enquiries_now)
+    return {"ok": True}

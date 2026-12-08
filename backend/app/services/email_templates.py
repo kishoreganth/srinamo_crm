@@ -3,6 +3,8 @@
 the same in Gmail, Outlook and phone mail apps. Every value from the database is HTML-escaped."""
 from __future__ import annotations
 
+import re
+
 from datetime import datetime, timezone
 from decimal import Decimal
 from html import escape
@@ -182,6 +184,45 @@ def _people(adults: int, children: int) -> str:
     return text
 
 
+def _guests(adults: int | None, children: int | None) -> str:
+    n = int(adults or 0) + int(children or 0)
+    return f"{n} guest{'s' if n != 1 else ''}" if n else ""
+
+
+def phone_text(number: str | None) -> str:
+    """'919876543210' → '+91 98765 43210'; '12513062944' → '+1 251 306 2944'; others as +digits."""
+    digits = "".join(ch for ch in str(number or "") if ch.isdigit())
+    if not digits:
+        return ""
+    if digits.startswith("91") and len(digits) == 12:
+        return f"+91 {digits[2:7]} {digits[7:]}"
+    if digits.startswith("1") and len(digits) == 11:
+        return f"+1 {digits[1:4]} {digits[4:7]} {digits[7:]}"
+    return f"+{digits}"
+
+
+def date_range(start: datetime | None, end: datetime | None) -> str:
+    """Stay dates for a subject line: '11–16 Dec', '28 Dec – 2 Jan', or 'Sat 12 Dec' for one day."""
+    if not start:
+        return ""
+    from app.services.templates import IST
+    a = start.astimezone(IST).date()
+    b = end.astimezone(IST).date() if end else a
+    if b <= a:
+        return a.strftime("%a %d %b").replace(" 0", " ")
+    if (a.year, a.month) == (b.year, b.month):
+        return f"{a.day}–{b.day} {b.strftime('%b')}"
+    return f"{a.day} {a.strftime('%b')} – {b.day} {b.strftime('%b')}"
+
+
+_KIND_WORDS = {"ROOM_STAY": "farm stay", "DAY_OUTING": "day outing", "EVENT": "event", "RESTAURANT": "restaurant",
+               "ACTIVITY": "activity"}
+
+
+def _join(*parts: str) -> str:
+    return ", ".join(p for p in parts if p)
+
+
 def _dates_big(ctx: dict) -> str:
     if ctx["checkIn"] == ctx["checkOut"]:
         return _e(ctx["checkIn"])
@@ -213,7 +254,10 @@ def _money_rows(ctx: dict) -> list[tuple[str, str]]:
 
 
 def booking_confirmation(ctx: dict, resort: dict) -> tuple[str, str]:
-    subject = f"Your booking {ctx['code']} at {resort['name']} is confirmed"
+    b = ctx.get("booking")
+    when = date_range(b.checkIn, b.checkOut) if b is not None else ""
+    visit = "day visit to" if when and "–" not in when else "stay at"
+    subject = f"Your {visit} {resort['name']} is confirmed" + (f": {when}" if when else "")
     body = (
         _p(f"Dear {_e(ctx['guestName'])}, thank you for choosing us. Your booking is confirmed and we look forward to hosting you.")
         + _panel(_dates_big(ctx), f"Booking {_e(ctx['code'])} &nbsp;·&nbsp; {_e(_people(ctx['adults'], ctx['children']))}")
@@ -226,7 +270,7 @@ def booking_confirmation(ctx: dict, resort: dict) -> tuple[str, str]:
 
 
 def checkin_reminder(ctx: dict, resort: dict) -> tuple[str, str]:
-    subject = f"See you tomorrow at {resort['name']} (booking {ctx['code']})"
+    subject = f"See you tomorrow at {resort['name']}"
     pkg = ctx.get("package")
     starts = f"Check-in from {_e(pkg.startsAt)}" if pkg and pkg.startsAt else f"Booking {_e(ctx['code'])}"
     balance = _p(f"A balance of <strong>{_e(money_text(ctx['balance']))}</strong> is due at the front desk.", size=14) if ctx["balance"] > 0 else ""
@@ -241,8 +285,9 @@ def checkin_reminder(ctx: dict, resort: dict) -> tuple[str, str]:
     return subject, _layout(resort, "See you tomorrow", body, preheader=f"Your stay begins {ctx['checkIn']}. A quick reminder.")
 
 
-def call_alert(call: Any, enquiry: Any, resort: dict, links: dict) -> tuple[str, str]:
-    """To the resort: a guest just spoke to the AI assistant; call them back."""
+def call_alert(call: Any, enquiry: Any, resort: dict, links: dict, hold: dict | None = None) -> tuple[str, str]:
+    """To the resort: a guest just spoke to the AI assistant; call them back. With a hold, the caller
+    asked to book and rooms are held unpaid: the call back is to take payment."""
     from app.routers.calls import _numbers  # one rule for which number is the customer's
 
     customer, _business = _numbers(call)
@@ -274,15 +319,72 @@ def call_alert(call: Any, enquiry: Any, resort: dict, links: dict) -> tuple[str,
         f'<td style="border-left:2px solid {C["line"]};padding:2px 0 2px 14px;font-family:{SERIF};font-style:italic;font-size:15px;'
         f'line-height:1.6;color:{C["ink"]}">{_e(summary)}</td></tr></table>' if summary else ""
     )
+    from app.services.zoft_sync import transcript_turns
+    spoke = any(t.get("who") == "guest" for t in (transcript_turns(call.transcript) if call.transcript else []))
+    if hold:
+        pairs.insert(3, ("Rooms held", _e(", ".join(f"{r['roomNumber']} ({r['roomType']})" for r in hold["rooms"]))))
+    lead = (f"{_e(name)} asked the AI assistant to book. Rooms are held for them, unpaid: call to confirm the price "
+            "and take payment, then convert the enquiry to a booking." if hold
+            else f"{_e(name)} just spoke to the AI assistant. Please call them back." if spoke
+            else "Someone called the AI assistant but hung up without saying anything. If the number looks like "
+                 "a guest's, you may want to call back.")
     body = (
-        _p(f"{_e(name)} just spoke to the AI assistant. Please call them back.")
+        _p(lead)
         + _panel(phone, _e(name))
         + _rows(pairs)
         + quote
         + _button(links["call"], "Open the call: recording and transcript")
         + (_p(_link(links["enquiry"], "Open the enquiry"), size=13, gap=0) if links.get("enquiry") else "")
     )
-    subject = f"Call back {name}" + (f" (+{number})" if number else "") + " – new call to the AI assistant"
-    return subject, _layout(resort, "Please call back", body,
+    who_phone = phone_text(number)
+    if not spoke and not hold and not enquiry:
+        subject = f"Missed call from {who_phone}" if who_phone else "Missed call (number not shared)"
+        title = "Missed call"
+    elif hold:
+        subject = f"Call summary: {name}'s reservation" + (f", {date_range(enquiry.preferredCheckIn, enquiry.preferredCheckOut)}" if enquiry.preferredCheckIn else "") + " (payment pending)"
+        title = "Reservation: call to take payment"
+    elif enquiry:
+        kind = enquiry.enquiryType.value if hasattr(enquiry.enquiryType, "value") else str(enquiry.enquiryType)
+        said = re.search(r"What for: ([^\n]+)", enquiry.notes or "")  # the caller's own words, e.g. "Corporate retreat"
+        kind_words = said.group(1).strip().lower() if said else _KIND_WORDS.get(kind, "")
+        what = " ".join(x for x in (kind_words, date_range(enquiry.preferredCheckIn, enquiry.preferredCheckOut)) if x)
+        subject = f"New enquiry: {_join(name, what, _guests(enquiry.adults, enquiry.children))}"
+        title = "Please call back"
+    else:
+        subject = f"Call back {name}" + (f" ({who_phone})" if who_phone and name != who_phone else "")
+        title = "Please call back"
+    return subject, _layout(resort, title, body,
                             preheader=f"{name}" + (f" (+{number})" if number else "") + " spoke to the AI assistant.",
                             footer_note="Sent by the SriNamo CRM when the AI assistant finishes a call.")
+
+
+def reservation_alert(enquiry: Any, hold: dict, resort: dict, links: dict) -> tuple[str, str]:
+    """To the resort, as soon as the AI assistant holds rooms for a caller (unpaid, not confirmed)."""
+    name = enquiry.callerName or "A caller"
+    number = enquiry.phone or ""
+    dates = day_text(enquiry.preferredCheckIn)
+    if enquiry.preferredCheckOut and enquiry.preferredCheckOut != enquiry.preferredCheckIn:
+        dates += f" to {day_text(enquiry.preferredCheckOut)}"
+    phone = f'<a href="tel:+{_e(number)}" style="color:{C["ink"]};text-decoration:none">+{_e(number)}</a>'
+    rooms = ", ".join(f"{r['roomNumber']} ({r['roomType']})" for r in hold.get("rooms", []))
+    pairs = [
+        ("Dates", _e(dates)),
+        ("People", _e(_people(enquiry.adults, enquiry.children))),
+        ("Rooms held", _e(rooms)),
+        ("Food", _e(enquiry.foodPreference or "")),
+        ("Notes", _e(enquiry.notes or "").replace("\n", "<br>")),
+    ]
+    body = (
+        _p(f"{_e(name)} asked the AI assistant to book. The rooms below are held on the calendar for them, "
+           "<b>unpaid and not confirmed</b>. Please call to confirm the price and take payment, then convert the "
+           "enquiry to a booking.")
+        + _panel(phone, _e(name))
+        + _rows(pairs)
+        + _button(links["enquiry"], "Open the enquiry")
+        + _p("The hold stays until you convert the enquiry to a booking or release it. "
+             "A summary of the call follows when it ends.", size=13, gap=0)
+    )
+    subject = f"New reservation: {_join(name, date_range(enquiry.preferredCheckIn, enquiry.preferredCheckOut), _guests(enquiry.adults, enquiry.children))} (payment pending)"
+    return subject, _layout(resort, "New reservation: call to take payment", body,
+                            preheader=f"Rooms held for {name}, {dates}. Unpaid: call to take payment.",
+                            footer_note="Sent by the SriNamo CRM when the AI assistant holds rooms for a caller.")

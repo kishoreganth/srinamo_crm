@@ -79,7 +79,7 @@ async def test_queue_skip_redirect_and_dedupe(flow, monkeypatch):
         monkeypatch.setattr(get_settings(), "EMAIL_TEST_RECIPIENT", "inbox@test.example")
         row = await enqueue_email(db, kind="test", to="Guest@Example.com", subject="Hello", html="<p>x</p>", idempotency_key=f"t:{tag}:b")
         assert row.toEmail == "inbox@test.example" and row.intendedTo == "guest@example.com"
-        assert row.subject == "[TEST for guest@example.com] Hello"
+        assert row.subject == "Hello" and "instead of guest@example.com" in row.html  # real subject, note in the body
         same = await enqueue_email(db, kind="test", to="guest@example.com", subject="Hello", html="<p>x</p>", idempotency_key=f"t:{tag}:b")
         assert same.id == row.id  # one email per key
         await db.commit()
@@ -117,7 +117,7 @@ def test_templates_escape_guest_text():
            "days": 2, "adults": 2, "children": 1, "rooms": ["Cottage · 101"], "package": SimpleNamespace(name="Stay", includes="Meals <b>", startsAt="11:00 AM", endsAt="10:00 AM"),
            "addons": [], "total": Decimal("12000"), "paid": Decimal("2000"), "balance": Decimal("10000"), "requests": "veg & jain"}
     subject, html = booking_confirmation(ctx, {"name": "SriNamo Farms", "map": "https://maps.example", "phone": "+91 1", "email": None, "address": None})
-    assert "SNF-1" in subject
+    assert subject == "Your stay at SriNamo Farms is confirmed" and "SNF-1" in html
     assert "<script>" not in html and "&lt;script&gt;" in html and "veg &amp; jain" in html
     assert "₹12,000" in html and "Balance due" in html and "11:00 AM to 10:00 AM" in html
 
@@ -156,7 +156,7 @@ async def test_booking_sends_confirmation_and_reminder(client, flow):
     async with async_session() as db:
         rows = (await db.execute(select(EmailOutbox).where(EmailOutbox.relatedId == booking["id"]))).scalars().all()
         assert [(r.kind, r.status) for r in rows] == [("booking-confirmation", "SENT")]
-        assert booking["bookingCode"] in rows[0].subject and booking["bookingCode"] in rows[0].html
+        assert rows[0].subject.startswith("Your ") and "[TEST" not in rows[0].subject and booking["bookingCode"] in rows[0].html
 
         queued = await queue_checkin_reminders(db, today=day - timedelta(days=1))
         assert queued >= 1
@@ -218,7 +218,7 @@ async def _alert_checks(flow):
     tag = uuid.uuid4().hex[:8]
     async with async_session() as db:
         fresh = VoiceCall(zoftCallId=f"fresh-{tag}", direction="inbound", startedAt=now - timedelta(minutes=4),
-                          zoftUpdatedAt=now - timedelta(minutes=1), durationSec=120, status="completed", recordingState="NONE")
+                          zoftUpdatedAt=now - timedelta(seconds=30), durationSec=120, status="completed", recordingState="NONE")
         enquiry = Enquiry(callerName="Asha <b>", phone="919000000009", enquiryType=EnquiryType.ROOM_STAY, source=EnquirySource.AI_CALL,
                           callDirection="INCOMING", status="NEW", adults=3, children=1, foodPreference="Jain")
         db.add_all([fresh, enquiry])
@@ -234,7 +234,7 @@ async def _alert_checks(flow):
         await queue_call_alerts(db)
         keys = set((await db.execute(select(EmailOutbox.idempotencyKey).where(EmailOutbox.kind == "call-alert"))).scalars())
         assert f"email:call-alert:{linked.id}" in keys          # has its enquiry: sent straight away
-        assert f"email:call-alert:{fresh.id}" not in keys       # no enquiry yet, ended 1 minute ago: wait
+        assert f"email:call-alert:{fresh.id}" not in keys       # no enquiry yet, ended 30 seconds ago: wait
         assert f"email:call-alert:{old.id}" not in keys and f"email:call-alert:{out.id}" not in keys
         sent = (await db.execute(select(EmailOutbox).where(EmailOutbox.idempotencyKey == f"email:call-alert:{linked.id}"))).scalar_one()
         assert sent.status == "SENT" and sent.intendedTo == "frontdesk@example.com"
@@ -277,3 +277,34 @@ async def test_email_log_admin_only_resend_and_test(client, flow):
     assert any(r["id"] == failed_id for r in listed["data"])
     preview = await client.get(f"/api/emails/{failed_id}/preview", headers=admin)
     assert preview.status_code == 200 and "default-src 'none'" in preview.headers["content-security-policy"]
+
+
+def test_subjects_read_like_real_emails():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace as NS
+
+    from app.models import EnquiryType, VoiceCall
+    from app.services.email_templates import call_alert, date_range, phone_text, reservation_alert
+
+    utc = timezone.utc
+    assert phone_text("919876543210") == "+91 98765 43210" and phone_text("12513062944") == "+1 251 306 2944"
+    assert date_range(datetime(2026, 12, 11, tzinfo=utc), datetime(2026, 12, 16, tzinfo=utc)) == "11–16 Dec"
+    assert date_range(datetime(2026, 12, 30, tzinfo=utc), datetime(2027, 1, 2, tzinfo=utc)) == "30 Dec – 2 Jan"
+    assert date_range(datetime(2026, 12, 12, tzinfo=utc), datetime(2026, 12, 12, tzinfo=utc)) == "Sat 12 Dec"
+
+    resort = {"name": "SriNamo Farms Resort", "phone": None, "email": "desk@example.com", "address": None, "map": ""}
+    enquiry = NS(id="e1", callerName="Michael Agarwal", phone="919876543210", enquiryType=EnquiryType.ROOM_STAY,
+                 preferredCheckIn=datetime(2026, 12, 11, tzinfo=utc), preferredCheckOut=datetime(2026, 12, 16, tzinfo=utc),
+                 adults=2, children=2, foodPreference="Jain", notes="")
+    hold = {"rooms": [{"roomNumber": "0022", "roomType": "Deluxe · 4 guests"}]}
+    subject, _ = reservation_alert(enquiry, hold, resort, {"enquiry": "https://crm/e/1"})
+    assert subject == "New reservation: Michael Agarwal, 11–16 Dec, 4 guests (payment pending)"
+    call = VoiceCall(zoftCallId="z", direction="inbound", fromNumber="919876543210", toNumber="918031131627",
+                     startedAt=datetime.now(utc), durationSec=200, transcript="Agent: Hi.\nUser: Book a stay.")
+    links = {"call": "https://crm/c/1", "enquiry": "https://crm/e/1"}
+    assert call_alert(call, enquiry, resort, links, hold)[0] == "Call summary: Michael Agarwal's reservation, 11–16 Dec (payment pending)"
+    assert call_alert(call, enquiry, resort, links)[0] == "New enquiry: Michael Agarwal, farm stay 11–16 Dec, 4 guests"
+    retreat = NS(**{**vars(enquiry), "enquiryType": EnquiryType.EVENT, "notes": "What for: Corporate retreat\nLanguage: English"})
+    assert call_alert(call, retreat, resort, links)[0] == "New enquiry: Michael Agarwal, corporate retreat 11–16 Dec, 4 guests"
+    for subject in (call_alert(call, enquiry, resort, links)[0], call_alert(call, None, resort, links)[0]):
+        assert "AI assistant" not in subject and "[TEST" not in subject and "–" != subject[-1]

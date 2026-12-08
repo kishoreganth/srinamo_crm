@@ -67,13 +67,20 @@ export default function CalendarPage() {
   }, [calendarData, month, year, daysInMonth]);
 
   const blocksByRoom = useMemo(() => {
-    const map: Record<string, { id: string; startCol: number; span: number; source: string }[]> = {};
+    const map: Record<string, { id: string; startCol: number; span: number; source: string; label: string; title: string; enquiryId?: string | null }[]> = {};
     (calendarData?.blocks || []).forEach((blk: InventoryBlock) => {
       const start = new Date(blk.start);
       const end = new Date(blk.end);
       const startDay = start.getMonth() === month && start.getFullYear() === year ? start.getDate() : 1;
       const endDay = end.getMonth() === month && end.getFullYear() === year ? end.getDate() : daysInMonth;
-      const item = { id: blk.id, startCol: startDay, span: Math.max(1, endDay - startDay + 1), source: blk.source };
+      // A hold the AI assistant made: "Unpaid: <guest>", opening its enquiry.
+      const guest = blk.enquiryId ? (blk.notes || '').replace(/^Unpaid reservation:\s*/, '').split(',')[0].trim() : '';
+      const item = {
+        id: blk.id, startCol: startDay, span: Math.max(1, endDay - startDay + 1), source: blk.source,
+        label: blk.enquiryId ? `Unpaid: ${guest || 'reservation'}` : blk.source,
+        title: blk.notes || blk.source,
+        enquiryId: blk.enquiryId,
+      };
       if (!blk.roomId) {
         (rooms || []).forEach((r) => {
           if (!map[r.id]) map[r.id] = [];
@@ -167,14 +174,22 @@ export default function CalendarPage() {
                       {blocksByRoom[room.id]?.map((blk) => (
                         <div
                           key={blk.id}
-                          className={cn('absolute top-1 flex h-8 items-center truncate rounded-md px-2 text-xs', getStatusColor('HOLD'))}
+                          role={blk.enquiryId ? 'button' : undefined}
+                          tabIndex={blk.enquiryId ? 0 : undefined}
+                          onClick={blk.enquiryId ? () => navigate(`/enquiries/${blk.enquiryId}`) : undefined}
+                          onKeyDown={blk.enquiryId ? (e) => { if (e.key === 'Enter') navigate(`/enquiries/${blk.enquiryId}`); } : undefined}
+                          className={cn(
+                            'absolute top-1 flex h-8 items-center truncate rounded-md px-2 text-xs',
+                            getStatusColor('HOLD'),
+                            blk.enquiryId && 'cursor-pointer border border-dashed border-amber-600/60',
+                          )}
                           style={{
                             left: `${((blk.startCol - 1) / daysInMonth) * 100}%`,
                             width: `${(blk.span / daysInMonth) * 100}%`,
                           }}
-                          title={blk.source}
+                          title={blk.title}
                         >
-                          {blk.source}
+                          {blk.label}
                         </div>
                       ))}
                       {bookingsByRoom[room.id]?.map((b) => (

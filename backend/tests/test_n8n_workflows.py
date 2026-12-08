@@ -146,6 +146,7 @@ async def test_outbox_sent_needs_provider_message_id(monkeypatch):
     settings = get_settings()
     monkeypatch.setattr(settings, "WHATSAPP_ENABLED", True)
     monkeypatch.setattr(settings, "N8N_WEBHOOK_SECRET", "test-secret")
+    monkeypatch.setattr(settings, "WHATSAPP_PROVIDER", "n8n")
 
     async with async_session() as db:
         row = await outbox.enqueue_message(

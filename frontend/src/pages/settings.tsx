@@ -564,7 +564,7 @@ function WhatsAppTab() {
       const res = await api.post('/notifications/test-whatsapp', null, { params: { phone: phone.trim(), language } });
       const data = res.data as { success?: boolean; error?: string; status?: string };
       if (data.success) {
-        toast.success('Test sent: Meta accepted the message');
+        toast.success('Test sent: WhatsApp accepted the message. Check the phone.');
       } else {
         setTestFailed(data.status !== 'SKIPPED');
         if (data.status === 'SKIPPED') toast.message(data.error || 'Not sent: WhatsApp is off');
@@ -586,8 +586,8 @@ function WhatsAppTab() {
         </CardHeader>
         <CardContent className="space-y-4 max-w-xl">
           <p className="text-sm text-muted">
-            Sends a sample <code>booking_confirmed</code> template through the outbox and n8n, like a real booking.
-            The message text lives in Meta (English and Tamil). Nothing is sent while <code>WHATSAPP_ENABLED=false</code>.
+            Sends a sample booking confirmation through the outbox, like a real booking (through Zoft or n8n, as{' '}
+            <code>WHATSAPP_PROVIDER</code> says). Nothing is sent while <code>WHATSAPP_ENABLED=false</code>.
           </p>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1">

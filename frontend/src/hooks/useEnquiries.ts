@@ -55,7 +55,16 @@ export interface Enquiry {
   recordings?: EnquiryRecording[];
   zoftCallId?: string | null;
   calls?: EnquiryCall[];
+  /** Rooms the AI assistant is holding for this caller: unpaid, until staff convert or release. */
+  hold?: EnquiryHold | null;
   createdAt?: string;
+}
+
+export interface EnquiryHold {
+  rooms: { roomNumber: string; roomType: string }[];
+  roomIds: string[];
+  since?: string | null;
+  notes?: string | null;
 }
 
 export interface EnquiryFilters {
@@ -129,6 +138,18 @@ export function useConvertEnquiryGuest() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['enquiries'] });
       qc.invalidateQueries({ queryKey: ['guests'] });
+    },
+  });
+}
+
+export function useReleaseHold() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => (await api.delete<{ released: number }>(`/enquiries/${id}/hold`)).data,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['enquiries'] });
+      qc.invalidateQueries({ queryKey: ['rooms'] });
+      qc.invalidateQueries({ queryKey: ['bookings'] });
     },
   });
 }

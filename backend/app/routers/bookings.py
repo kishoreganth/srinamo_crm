@@ -71,6 +71,9 @@ class CreateBookingRequest(BaseModel):
     partnerId: Optional[str] = None
     specialRequests: Optional[str] = None
     companions: Optional[list[CompanionData]] = None
+    # Booking made from this enquiry: its reservation hold (if any) is replaced by the booking in
+    # the same transaction, and the enquiry is marked converted.
+    enquiryId: Optional[str] = None
 
 
 class UpdateBookingStatusRequest(BaseModel):
@@ -247,6 +250,16 @@ async def create_booking(body: CreateBookingRequest, user=Depends(get_current_us
     if not package or not package.isActive:
         raise HTTPException(400, "Choose a day package")
 
+    enquiry = None
+    if body.enquiryId:
+        from app.models import Enquiry
+        from app.services.reservations import release_holds
+        enquiry = await db.get(Enquiry, body.enquiryId)
+        if not enquiry:
+            raise HTTPException(404, "Enquiry not found")
+        # Not committed until the booking is: if any room below is refused, the hold comes back.
+        await release_holds(db, enquiry.id)
+
     rooms = []
     for rid in room_ids:
         rooms.append(await allocate_room(db, rid, ci, co))
@@ -345,6 +358,13 @@ async def create_booking(body: CreateBookingRequest, user=Depends(get_current_us
             ))
     await accrue_commission(db, partner_id=body.partnerId, base_amount=total_amount, booking_id=booking.id)
     from app.services.audit import record_audit
+    if enquiry:
+        from app.models import EnquiryStatus
+        enquiry.bookingId = booking.id
+        enquiry.status = EnquiryStatus.CONVERTED
+        enquiry.guestId = enquiry.guestId or booking.guestId
+        await record_audit(db, user_id=getattr(user, "id", None), action="UPDATE", entity="Enquiry", entity_id=enquiry.id,
+                           detail=f"Converted to booking {booking_code}; any reservation hold released")
     await record_audit(
         db, user_id=getattr(user, "id", None), action="CREATE", entity="Booking", entity_id=booking.id,
         detail=f"{ci:%d %b} to {co:%d %b}, {body.adults} paying + {body.children} free, {len(rooms)} room(s), Rs {total_amount}",

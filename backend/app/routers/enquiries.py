@@ -24,6 +24,7 @@ from app.models import (
 )
 from app.serialize import row_to_dict
 from app.services.audit import record_audit
+from app.services.reservations import hold_summary, holds_for, release_holds
 from app.services.phone import normalize_phone
 from app.services.recordings import recording_path, store_recording
 
@@ -277,8 +278,9 @@ async def list_enquiries(
         )
     total = (await db.execute(select(func.count()).select_from(stmt.order_by(None).subquery()))).scalar() or 0
     rows = (await db.execute(stmt.offset((page - 1) * limit).limit(limit))).scalars().all()
+    held = await holds_for(db, [row.id for row in rows])
     return {
-        "data": [_public(row, user) for row in rows],
+        "data": [{**_public(row, user), "hold": hold_summary(held.get(row.id, []))} for row in rows],
         "total": total,
         "page": page,
         "limit": limit,
@@ -326,19 +328,42 @@ async def create_enquiry(body: EnquiryBody, user=Depends(get_current_user), db: 
     return _public(enquiry, user)
 
 
+async def _detail(db: AsyncSession, enquiry: Enquiry, user) -> dict:
+    blocks = (await holds_for(db, [enquiry.id])).get(enquiry.id, [])
+    return {
+        **_public(enquiry, user, await _recordings(db, enquiry.id)),
+        "calls": await _calls(db, enquiry.id),
+        "hold": hold_summary(blocks),
+    }
+
+
 @router.get("/{id}")
 async def get_enquiry(id: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    enquiry = await _load(db, id)
-    return {**_public(enquiry, user, await _recordings(db, id)), "calls": await _calls(db, id)}
+    return await _detail(db, await _load(db, id), user)
 
 
 @router.patch("/{id}")
 async def update_enquiry(id: str, body: EnquiryPatch, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     enquiry = await _load(db, id)
     _fill(enquiry, body, set(body.model_fields_set))
+    # Lost or converted: a reservation hold has done its job, so the rooms go back on sale.
+    if enquiry.status in (EnquiryStatus.LOST, EnquiryStatus.CONVERTED) and await release_holds(db, enquiry.id):
+        await record_audit(db, user_id=user.id, action="DELETE", entity="Reservation", entity_id=enquiry.id,
+                           detail=f"Hold released: enquiry marked {enquiry.status.value.lower()}")
     await db.commit()
+    return await _detail(db, await _load(db, id), user)
+
+
+@router.delete("/{id}/hold")
+async def release_hold(id: str, user=Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """Give the held rooms back (the guest did not pay, or changed plans). The enquiry stays."""
     enquiry = await _load(db, id)
-    return {**_public(enquiry, user, await _recordings(db, id)), "calls": await _calls(db, id)}
+    released = await release_holds(db, enquiry.id)
+    if released:
+        await record_audit(db, user_id=user.id, action="DELETE", entity="Reservation", entity_id=enquiry.id,
+                           detail=f"Hold released by staff ({released} room{'s' if released != 1 else ''})")
+    await db.commit()
+    return {"released": released, **(await _detail(db, await _load(db, id), user))}
 
 
 @router.post("/{id}/guest")

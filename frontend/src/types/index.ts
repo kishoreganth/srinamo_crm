@@ -216,6 +216,8 @@ export interface InventoryBlock {
   expiresAt?: string;
   eventId?: string;
   leadId?: string;
+  /** Set on an unpaid reservation the AI assistant held for this enquiry. */
+  enquiryId?: string | null;
   notes?: string;
   room?: Room;
 }
@@ -314,6 +316,8 @@ export interface CreateBookingRequest {
   packageId?: string;
   amenityIds?: string[];
   amenitySelections?: { amenityId: string; quantity: number }[];
+  /** Booking made from this enquiry: its reservation hold is replaced by the booking. */
+  enquiryId?: string;
 }
 
 export interface RatePlan {

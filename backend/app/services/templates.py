@@ -188,5 +188,21 @@ def payload_for(template_key: str, values: dict[str, Any], language: str) -> dic
     return payload
 
 
+def numbered_values(template_key: str, payload: dict[str, Any]) -> dict[str, str]:
+    """The template's values numbered like its placeholders: {"1": guestName, "2": …}."""
+    template = TEMPLATES[template_key]
+    return {str(i + 1): str(payload.get(name, "")) for i, name in enumerate(template.params)}
+
+
+def message_text(template_key: str, payload: dict[str, Any]) -> str:
+    """The message as plain text: the suggested English body with its values filled in. Used when
+    WhatsApp lets us send free text (inside the guest's 24-hour window, or the Twilio Sandbox)."""
+    template = TEMPLATES[template_key]
+    text = template.sample
+    for number, value in numbered_values(template_key, payload).items():
+        text = text.replace("{{" + number + "}}", value)
+    return text
+
+
 def keys() -> Iterable[str]:
     return TEMPLATES.keys()

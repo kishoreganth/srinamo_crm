@@ -19,7 +19,7 @@ async def test_whatsapp(
     """Send a sample booking confirmation through the same outbox path as a real one.
 
     It respects WHATSAPP_ENABLED and gets an outbox row, so the result says
-    what really happened: SENT (Meta accepted it), SKIPPED (WhatsApp is off),
+    what really happened: SENT (WhatsApp accepted it), SKIPPED (WhatsApp is off),
     or PENDING/FAILED with the error.
     """
     msg = await enqueue_message(
@@ -46,7 +46,7 @@ async def test_whatsapp(
     status = msg.status.value if hasattr(msg.status, "value") else str(msg.status)
     errors = {
         "SKIPPED": "Not sent: WhatsApp is off (WHATSAPP_ENABLED=false)",
-        "PENDING": f"Not sent yet: {msg.error or 'n8n did not answer'}. The worker will retry.",
+        "PENDING": f"Not sent yet: {msg.error or 'no answer'}. The worker will retry.",
         "FAILED": f"Failed: {msg.error or 'unknown error'}",
     }
     return {

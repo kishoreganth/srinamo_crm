@@ -842,6 +842,8 @@ class InventoryBlock(Base):
     expiresAt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     eventId: Mapped[str | None] = mapped_column(String, ForeignKey("EventDeal.id"), nullable=True)
     leadId: Mapped[str | None] = mapped_column(String, ForeignKey("Lead.id"), nullable=True)
+    # An unpaid reservation hold the Zoft AI assistant made for this enquiry (migration 010).
+    enquiryId: Mapped[str | None] = mapped_column(String, ForeignKey("Enquiry.id", ondelete="SET NULL"), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     createdByUserId: Mapped[str | None] = mapped_column(String, ForeignKey("User.id"), nullable=True)
     createdAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
@@ -856,6 +858,7 @@ class InventoryBlock(Base):
         Index("InventoryBlock_source_idx", "source"),
         Index("InventoryBlock_externalUid_idx", "externalUid"),
         Index("InventoryBlock_eventId_idx", "eventId"),
+        Index("InventoryBlock_enquiryId_idx", "enquiryId"),
     )
 
 

@@ -103,7 +103,16 @@ export default function EnquiriesPage() {
                     ], row.enquiryType)}</TableCell>
                     <TableCell>{labelOf(ENQUIRY_SOURCES, row.source)}</TableCell>
                     <TableCell>{row.callAt ? formatDateTime(row.callAt) : ''}</TableCell>
-                    <TableCell><Badge className={getStatusColor(row.status)}>{labelOf(ENQUIRY_STATUSES, row.status)}</Badge></TableCell>
+                    <TableCell>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <Badge className={getStatusColor(row.status)}>{labelOf(ENQUIRY_STATUSES, row.status)}</Badge>
+                        {row.hold && (
+                          <Badge className="bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200" title="Rooms held by the AI assistant, unpaid">
+                            Rooms held
+                          </Badge>
+                        )}
+                      </div>
+                    </TableCell>
                     <TableCell>{row.nextFollowUpAt ? row.nextFollowUpAt.slice(0, 10) : ''}</TableCell>
                     <TableCell>{row.takenBy?.name || ''}</TableCell>
                   </TableRow>

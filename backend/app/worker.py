@@ -217,7 +217,9 @@ try:
         cron(enqueue_birthdays, hour={8}, minute={0}),
         cron(sync_ical_feeds, minute={0, 15, 30, 45}),
         cron(sync_zoft_enquiries, minute=set(range(0, 60, 2)), run_at_startup=True),
-        cron(sync_zoft_calls, minute=set(range(1, 60, 5)), timeout=900),
+        # Every minute: Zoft only has a 'last 200 calls' list (~9 KB a call), and the call-summary
+        # email goes out after the run that sees the call ended. Overlapping runs skip (advisory lock).
+        cron(sync_zoft_calls, minute=set(range(60)), timeout=900),
         cron(send_pending_emails, minute=set(range(1, 60, 2))),
         cron(send_checkin_reminder_emails, hour={9, 17}, minute={0}),
     ]

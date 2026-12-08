@@ -140,7 +140,7 @@ If you skip the migration, the backend stops at start-up and prints the exact co
 
 ## Tests
 
-`pytest` creates rooms, guests and bookings in the database it runs against. Run it only against a throw-away database, for example a separate Compose project: `docker compose -p srinamo_test up -d`, then `docker compose -p srinamo_test exec backend python -m pytest`. Never run it against the live database.
+`pytest` creates rooms, guests and bookings in the database it runs against. Run it only against a throw-away database, for example a separate Compose project: `docker compose -p srinamo_test up -d`, then `docker compose -p srinamo_test exec -e SRINAMO_TESTS_ON_DB=srinamo_pms backend python -m pytest`. Never run it against the live database: the suite refuses any database whose name does not end in `_test` unless `SRINAMO_TESTS_ON_DB` names it.
 
 ## Backup
 
@@ -186,8 +186,8 @@ There is no scheduled backup job. Run the dump and the uploads copy on a cadence
 
 The resort's phone and website assistant runs on Zoft. The worker copies its work into the CRM with a read-only Zoft key (it can read this resort's calls and enquiry table, nothing else):
 
-- **Every 2 minutes:** new rows of the Zoft table "Enquiries and booking requests" become CRM enquiries (source *AI assistant call* or *AI assistant chat*, status New, follow-up due now). Food preference has its own field.
-- **Every 5 minutes:** the calls of every assistant listed in `ZOFT_AGENT_ID` / `ZOFT_AGENT_IDS` are saved in **AI calls**, linked to the enquiry saved on that call (Zoft's Call ID). Each call keeps its summary, transcript, what the AI did with its tools (for example the enquiry details it saved), the assistant and the exact version of its instructions, phone-line and AI statuses, billed seconds, any staff call-backs made from Zoft (with their own recordings and transcripts), and a copy of Zoft's own record for audits (internal costs and short-lived links removed). Recordings are copied once into `/app/uploads/call-recordings` (same volume and backups as staff recordings) and turned into small MP3s with ffmpeg (a 4-minute call is about 1 MB). Zoft "Talk here" test calls are skipped.
+- **Within seconds, and every 2 minutes as a backup:** the assistant's save_enquiry flow calls `POST /api/agent/enquiries/sync` (assistant key) right after saving, and the CRM then pulls new rows itself. New rows of the Zoft table "Enquiries and booking requests" become CRM enquiries (source *AI assistant call* or *AI assistant chat*, status New, follow-up due now). Food preference has its own field.
+- **Every minute:** the calls of every assistant listed in `ZOFT_AGENT_ID` / `ZOFT_AGENT_IDS` are saved in **AI calls**, linked to the enquiry saved on that call (Zoft's Call ID). Each call keeps its summary, transcript, what the AI did with its tools (for example the enquiry details it saved), the assistant and the exact version of its instructions, phone-line and AI statuses, billed seconds, any staff call-backs made from Zoft (with their own recordings and transcripts), and a copy of Zoft's own record for audits (internal costs and short-lived links removed). Recordings are copied once into `/app/uploads/call-recordings` (same volume and backups as staff recordings) and turned into small MP3s with ffmpeg (a 4-minute call is about 1 MB). Zoft "Talk here" test calls are skipped.
 - Admin and reception can open calls and play recordings. Every transcript opened, recording played and export is logged. Admins get **AI calls > Call log** (filter by action, person and dates; download as CSV), a CSV of the call history, a **Sync runs** tab (every run that copied something, failed or warned, kept 180 days), the sync status with a completeness check (calls Zoft listed but missing from the CRM, and a warning if Zoft's 200-call window may have hidden older calls), and a **Sync now** button.
 
 Setup: put the `ZOFT_*` lines Zoft gives you into `.env` (see `.env.example`), set `ZOFT_SYNC_ENABLED=true`, then run migration `009_zoft_calls` and rebuild (the worker now mounts `uploads_data` and the image includes ffmpeg):
@@ -199,6 +199,17 @@ docker compose up -d
 ```
 
 The key expires once a year; when **AI calls** says Zoft refused the key, ask Zoft for a new one. Nothing is deleted from the CRM when the sync stops.
+
+## AI assistant bookings (availability and unpaid holds)
+
+During a call the Zoft assistant reaches the CRM live through two endpoints, both behind `AGENT_API_ENABLED=true` and the header `x-srinamo-agent-key: AGENT_API_KEY` (48 hex characters; rate limited):
+
+- `POST /api/agent/availability` `{what_for, check_in (YYYY-MM-DD), nights, adults, children}`: free rooms for the party over those dates, with up to two nearby dates when full. Read only.
+- `POST /api/agent/reservations` (same fields plus `name, phone, email, food_preference, details, language, call {ultravoxCallId, twilioCallSid, callerNumber}`): picks the fewest rooms that fit, locks them and holds them as `HOLD` inventory blocks linked to a new enquiry (status Follow-up). One reservation per call; a change of plan on the same call moves it. Only real calls (with a call id) hold rooms, so chats and Zoft's publish tests never do. Requests sent as a wedding, event or party are never held (the assistant sends a party that stays overnight in the rooms as a farm stay, with the occasion in the details). The admin gets a "Reservation held" email at once, and the call summary email after the call.
+
+Holds have no expiry: they block the rooms like a booking until staff act. On the enquiry, **Release rooms** gives them back, and marking the enquiry Lost does the same. **Convert to booking** opens the booking form with the held rooms picked; saving the booking (after payment) replaces the hold in the same transaction and marks the enquiry Converted. The calendar shows holds as "Unpaid: <guest>", linking to the enquiry. The assistant never quotes prices or takes payment.
+
+Answers are sentences for the assistant (`AVAILABLE…`, `NOT AVAILABLE…`, `RESERVED (not confirmed, unpaid)…`, `NOT RESERVED…`), with HTTP 200 for anything the caller can fix and 401/503 only for a wrong key or the API being off. In Zoft, the flows "SriNamo check availability" and "SriNamo reserve stay" call these endpoints; if the CRM does not answer they tell the assistant to take an enquiry instead. Going live needs the CRM on a public HTTPS address, with the two flows pointed at it.
 
 ## Emails
 
@@ -215,6 +226,15 @@ Guests without an email address are logged as skipped. A failed send is retried 
 Staff buttons in the CRM enqueue a message, check consent and DND, then POST to `{N8N_WEBHOOK_BASE}/{templateKey}` with `X-Webhook-Secret` when `WHATSAPP_ENABLED=true`. Import `n8n/workflows/booking-confirmation.json`, `checkin-reminder.json`, and `review-ask.json`. The send step is a placeholder: connect your own WhatsApp node in n8n. No Meta token is required in the PMS. When the flag is false, the outbox row is skipped.
 
 `N8N_BLOCK_ENV_ACCESS_IN_NODE=false` lets Code nodes read `$env` (used for `N8N_WEBHOOK_SECRET`). Only trusted admins may edit n8n workflows.
+
+### WhatsApp through Zoft
+
+Set `WHATSAPP_PROVIDER=zoft` to send the same outbox messages through the Zoft flow "SriNamo CRM WhatsApp" instead of n8n. The CRM POSTs `{templateKey, language, to, values {"1": …}, text}` to `ZOFT_WHATSAPP_WEBHOOK_URL` with the header `x-srinamo-secret: ZOFT_WHATSAPP_SECRET`. The flow sends through Twilio and answers with Twilio's message id, which marks the row SENT; failures retry like the n8n route.
+
+- **Approved templates:** WhatsApp only delivers free text inside the guest's 24-hour window, so booking confirmations and reminders need templates approved by WhatsApp. Create them in Twilio (Content templates, English and Tamil, same order of values as the table above) and put their Content SIDs (`HX…`) in the flow's check step. Messages without a template go as plain text.
+- **Sender:** for now the Twilio Sandbox (+1 415 523 8886), which only reaches phones that joined it. SriNamo's own WhatsApp number replaces it once registered.
+- **Testing:** `WHATSAPP_TEST_RECIPIENT` sends every WhatsApp to that number, marked `[TEST for <guest number>]`.
+
 
 ## Tech Stack
 

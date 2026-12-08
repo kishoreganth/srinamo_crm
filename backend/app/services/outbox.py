@@ -87,6 +87,41 @@ async def process_outbox_item(db: AsyncSession, message_id: str) -> MessageOutbo
         return row
 
     row.attempts = (row.attempts or 0) + 1
+    zoft = (settings.WHATSAPP_PROVIDER or "n8n").strip().lower() == "zoft"
+    who = "Zoft" if zoft else "n8n"
+    try:
+        url, body, headers = _zoft_request(row, settings) if zoft else _n8n_request(row, settings)
+        async with httpx.AsyncClient(timeout=30 if zoft else 15) as client:
+            resp = await client.post(url, json=body, headers=headers)
+        data = {}
+        try:
+            data = resp.json()
+        except Exception:
+            pass
+        provider_id = data.get("providerMessageId") if isinstance(data, dict) else None
+        if resp.is_success and provider_id:
+            # SENT means the provider accepted it: n8n returns Meta's message id and Zoft returns
+            # Twilio's, each only after the send call.
+            row.status = OutboxStatus.SENT
+            row.error = None
+            row.providerMessageId = str(provider_id)
+            if zoft and body["to"] != row.toPhone:
+                row.payload = {**(row.payload or {}), "sentTo": body["to"]}
+        elif resp.is_success:
+            row.error = f"{who} answered {resp.status_code} without a providerMessageId: {resp.text[:300]}"
+            row.status = OutboxStatus.FAILED if row.attempts >= MAX_ATTEMPTS else OutboxStatus.PENDING
+        else:
+            row.error = f"{who}: HTTP {resp.status_code}: {resp.text[:400]}"
+            row.status = OutboxStatus.FAILED if row.attempts >= MAX_ATTEMPTS else OutboxStatus.PENDING
+    except Exception as exc:
+        row.error = str(exc)[:500]
+        row.status = OutboxStatus.FAILED if row.attempts >= MAX_ATTEMPTS else OutboxStatus.PENDING
+    await db.commit()
+    await db.refresh(row)
+    return row
+
+
+def _n8n_request(row: MessageOutbox, settings) -> tuple[str, dict, dict]:
     url = f"{settings.N8N_WEBHOOK_BASE.rstrip('/')}/{row.templateKey}"
     body = {
         "event": row.templateKey,
@@ -100,32 +135,34 @@ async def process_outbox_item(db: AsyncSession, message_id: str) -> MessageOutbo
     headers = {}
     if settings.N8N_WEBHOOK_SECRET:
         headers["X-Webhook-Secret"] = settings.N8N_WEBHOOK_SECRET
-    try:
-        async with httpx.AsyncClient(timeout=15) as client:
-            resp = await client.post(url, json=body, headers=headers)
-        data = {}
-        try:
-            data = resp.json()
-        except Exception:
-            pass
-        provider_id = data.get("providerMessageId") if isinstance(data, dict) else None
-        if resp.is_success and provider_id:
-            # SENT means Meta accepted it: n8n returns Meta's message id only after the send call.
-            row.status = OutboxStatus.SENT
-            row.error = None
-            row.providerMessageId = str(provider_id)
-        elif resp.is_success:
-            row.error = f"n8n answered {resp.status_code} without a providerMessageId: {resp.text[:300]}"
-            row.status = OutboxStatus.FAILED if row.attempts >= MAX_ATTEMPTS else OutboxStatus.PENDING
-        else:
-            row.error = f"HTTP {resp.status_code}: {resp.text[:400]}"
-            row.status = OutboxStatus.FAILED if row.attempts >= MAX_ATTEMPTS else OutboxStatus.PENDING
-    except Exception as exc:
-        row.error = str(exc)[:500]
-        row.status = OutboxStatus.FAILED if row.attempts >= MAX_ATTEMPTS else OutboxStatus.PENDING
-    await db.commit()
-    await db.refresh(row)
-    return row
+    return url, body, headers
+
+
+def _zoft_request(row: MessageOutbox, settings) -> tuple[str, dict, dict]:
+    """The Zoft flow sends the approved template when it has one for this message, else the text."""
+    from app.services.templates import message_text, numbered_values
+
+    url = (settings.ZOFT_WHATSAPP_WEBHOOK_URL or "").strip()
+    if not url or not settings.ZOFT_WHATSAPP_SECRET:
+        raise RuntimeError("WhatsApp through Zoft is not set up: ZOFT_WHATSAPP_WEBHOOK_URL and ZOFT_WHATSAPP_SECRET are needed")
+    payload = {k: v for k, v in (row.payload or {}).items() if k != "sentTo"}
+    to = row.toPhone
+    text = message_text(row.templateKey, payload)
+    test = e164(normalize_phone(settings.WHATSAPP_TEST_RECIPIENT)) if settings.WHATSAPP_TEST_RECIPIENT else ""
+    if test:
+        to = test
+        text = f"[TEST for {row.toPhone}] {text}"
+    body = {
+        "messageId": row.id,
+        "idempotencyKey": row.idempotencyKey,
+        "templateKey": row.templateKey,
+        "language": payload.get("language") or "en",
+        "to": to,
+        "intendedTo": row.toPhone,
+        "values": numbered_values(row.templateKey, payload),
+        "text": text,
+    }
+    return url, body, {"x-srinamo-secret": settings.ZOFT_WHATSAPP_SECRET}
 
 
 async def dispatch_after_commit(db: AsyncSession, message: MessageOutbox) -> MessageOutbox:

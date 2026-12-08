@@ -454,6 +454,18 @@ async def sync_enquiries(db: AsyncSession, client: ZoftClient) -> dict:
         if not row.get("id") or row["id"] in known:
             continue
         fields = enquiry_fields(row)
+        if fields["zoftCallId"]:
+            # The assistant already made this call's enquiry when it held rooms (reservations.py):
+            # adopt the Zoft row instead of adding a second enquiry for the same call.
+            mine = (await db.execute(select(Enquiry).where(
+                Enquiry.zoftCallId == fields["zoftCallId"], Enquiry.zoftRecordId.is_(None),
+            ).limit(1))).scalar_one_or_none()
+            if mine:
+                mine.zoftRecordId = row["id"]
+                if fields.get("notes"):
+                    mine.notes = f"{mine.notes}\n\nAlso saved as an enquiry by the assistant:\n{fields['notes']}" if mine.notes else fields["notes"]
+                known.add(row["id"])
+                continue
         enquiry = Enquiry(
             **fields,
             callDirection=CallDirection.INCOMING,

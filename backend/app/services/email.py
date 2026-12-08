@@ -3,7 +3,8 @@
 enqueue_email() writes one EmailOutbox row per email (the idempotency key stops a second copy),
 dispatch() sends it right away after the caller's commit, and the worker retries anything still
 PENDING every 2 minutes (3 attempts). With EMAIL_TEST_RECIPIENT set, every email goes to that
-inbox instead and the subject says who it was meant for, so testing never reaches a real guest.
+inbox instead, with one small line at the bottom saying who it was meant for (the subject stays as a
+real email's), so testing never reaches a real guest.
 """
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ from app.models import EmailOutbox
 MAX_ATTEMPTS = 3
 # Tests swap in an httpx.MockTransport here; production leaves it None (real HTTP).
 TRANSPORT: httpx.AsyncBaseTransport | None = None
-KINDS = ("booking-confirmation", "checkin-reminder", "call-alert", "test")
+KINDS = ("booking-confirmation", "checkin-reminder", "call-alert", "reservation-alert", "test")
 _EMAIL = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")
 
 
@@ -33,6 +34,20 @@ def valid_email(value: str | None) -> str | None:
 def configured() -> bool:
     s = get_settings()
     return bool(s.ZOFT_EMAIL_WEBHOOK_URL.strip() and s.ZOFT_EMAIL_SECRET.strip())
+
+
+TEST_NOTE = "<!--srinamo-test-note-->"
+
+
+def with_test_note(html: str, intended: str) -> str:
+    """Test mode: one quiet line at the end of the email saying who it was meant for (once, even on a resend)."""
+    from html import escape
+
+    if TEST_NOTE in html:
+        html = html.split(TEST_NOTE)[0] + html.split(TEST_NOTE)[-1]
+    note = (f'{TEST_NOTE}<div style="text-align:center;font-family:Arial,sans-serif;font-size:11px;color:#9a8a6a;'
+            f'padding:10px 16px">Test mode: this copy came to you instead of {escape(intended)}.</div>{TEST_NOTE}')
+    return html.replace("</body>", note + "</body>", 1) if "</body>" in html else html + note
 
 
 async def enqueue_email(
@@ -65,7 +80,7 @@ async def enqueue_email(
         status, reason = "SKIPPED", "No valid email address"
     send_to = test_inbox or intended
     if test_inbox and intended:
-        subject = f"[TEST for {intended}] {subject}"
+        html = with_test_note(html, intended)
     row = EmailOutbox(
         kind=kind, intendedTo=intended or (to or "").strip()[:200] or None, toEmail=send_to if status == "PENDING" else None,
         subject=subject[:200], html=html, status=status, error=reason, relatedType=related_type, relatedId=related_id,

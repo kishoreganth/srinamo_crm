@@ -13,7 +13,7 @@ from app.models import Booking, EmailOutbox, Enquiry, VoiceCall
 from app.services.email import dispatch, enqueue_email
 
 CALL_ALERT_LOOKBACK = timedelta(hours=6)   # never alert for old calls the first sync brings in
-CALL_ALERT_WAIT = timedelta(minutes=3)     # the enquiry is saved during the call; enquiries sync every 2 minutes
+CALL_ALERT_WAIT = timedelta(minutes=1)     # the enquiry is pushed to the CRM as it is saved; the 2-minute pull is the backup
 
 
 async def queue_booking_email(db: AsyncSession, booking_id: str, kind: str, *, user_id: str | None = None,
@@ -63,6 +63,7 @@ async def queue_checkin_reminders(db: AsyncSession, today=None) -> int:
 async def queue_call_alerts(db: AsyncSession) -> int:
     """Email the resort about each call that just ended (once per call), so staff can call back."""
     from app.services.email_templates import call_alert, resort_info
+    from app.services.reservations import hold_summary, holds_for
     from app.services.zoft_sync import call_ended
 
     settings = get_settings()
@@ -86,10 +87,32 @@ async def queue_call_alerts(db: AsyncSession) -> int:
         if not enquiry and touched and now - touched < CALL_ALERT_WAIT:
             continue  # the enquiry saved on this call may still be on its way
         links = {"call": f"{base}/calls/{call.id}", "enquiry": f"{base}/enquiries/{enquiry.id}" if enquiry else None}
-        subject, html = call_alert(call, enquiry, resort, links)
+        hold = hold_summary((await holds_for(db, [enquiry.id])).get(enquiry.id, [])) if enquiry else None
+        subject, html = call_alert(call, enquiry, resort, links, hold)
         queued.append(await enqueue_email(db, kind="call-alert", to=resort.get("email"), subject=subject, html=html,
                                           idempotency_key=key, related_type="VoiceCall", related_id=call.id))
     await db.commit()
     for row in queued:
         await dispatch(db, row)
     return len(queued)
+
+
+async def queue_reservation_alert(db: AsyncSession, enquiry_id: str) -> EmailOutbox | None:
+    """Email the resort the moment the AI assistant holds rooms for a caller. One email per
+    reservation; a change of dates or party on the same call sends a fresh one."""
+    from app.services.email_templates import reservation_alert, resort_info
+    from app.services.reservations import hold_summary, holds_for
+
+    enquiry = await db.get(Enquiry, enquiry_id)
+    hold = hold_summary((await holds_for(db, [enquiry_id])).get(enquiry_id, [])) if enquiry else None
+    if not enquiry or not hold:
+        return None
+    resort = await resort_info(db)
+    base = get_settings().PUBLIC_BASE_URL.rstrip("/")
+    subject, html = reservation_alert(enquiry, hold, resort, {"enquiry": f"{base}/enquiries/{enquiry.id}"})
+    day = enquiry.preferredCheckIn.date().isoformat() if enquiry.preferredCheckIn else "-"
+    key = f"email:reservation:{enquiry.id}:{day}:{enquiry.adults}:{enquiry.children}:{len(hold['rooms'])}"
+    row = await enqueue_email(db, kind="reservation-alert", to=resort.get("email"), subject=subject, html=html,
+                              idempotency_key=key, related_type="Enquiry", related_id=enquiry.id)
+    await db.commit()
+    return await dispatch(db, row)

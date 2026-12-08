@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Bot, CalendarDays, Check, Copy, Phone, Play, UserRound, Users, UtensilsCrossed } from 'lucide-react';
+import { ArrowLeft, BedDouble, Bot, CalendarDays, Check, Copy, Phone, Play, UserRound, Users, UtensilsCrossed } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -13,6 +13,7 @@ import {
   uploadEnquiryRecording,
   useConvertEnquiryGuest,
   useEnquiry,
+  useReleaseHold,
   useSaveEnquiry,
   type Enquiry,
   type EnquiryRecording,
@@ -84,7 +85,9 @@ function Fact({ icon: Icon, children }: { icon: typeof CalendarDays; children: R
 }
 
 /** Name, how to reach them, what they want and the next step, above the form. */
-function Summary({ data, onConvertGuest, convertingGuest }: { data: Enquiry; onConvertGuest: () => void; convertingGuest: boolean }) {
+function Summary({ data, onConvertGuest, convertingGuest, onRelease }: {
+  data: Enquiry; onConvertGuest: () => void; convertingGuest: boolean; onRelease: () => void;
+}) {
   const [copied, setCopied] = useState(false);
   const digits = (data.phone || '').replace(/\D/g, '');
   const ai = data.source === 'AI_CALL' || data.source === 'AI_CHAT';
@@ -163,6 +166,27 @@ function Summary({ data, onConvertGuest, convertingGuest }: { data: Enquiry; onC
         <Fact icon={Users}>{people}</Fact>
         {data.foodPreference && <Fact icon={UtensilsCrossed}>{data.foodPreference}</Fact>}
       </div>
+
+      {data.hold && (
+        <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 sm:p-4 dark:border-amber-700 dark:bg-amber-950/40">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="flex min-w-0 gap-2">
+              <BedDouble className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden />
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-ink">
+                  Room{data.hold.rooms.length === 1 ? '' : 's'} held, unpaid: {data.hold.rooms.map((r) => `${r.roomNumber} (${r.roomType})`).join(', ')}
+                </p>
+                <p className="text-sm text-ink">
+                  The AI assistant held {data.hold.rooms.length === 1 ? 'this room' : 'these rooms'} on the call
+                  {data.hold.since ? ` (${formatDateTime(data.hold.since)})` : ''}. It is not confirmed until payment: call the guest,
+                  take payment, then use Convert to booking, which replaces the hold.
+                </p>
+              </div>
+            </div>
+            <Button type="button" size="sm" variant="outline" onClick={onRelease}>Release rooms</Button>
+          </div>
+        </div>
+      )}
     </Card>
   );
 }
@@ -192,6 +216,8 @@ export default function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) 
   const { data, isLoading, isError, refetch } = useEnquiry(enquiryId);
   const save = useSaveEnquiry();
   const convertGuest = useConvertEnquiryGuest();
+  const releaseHold = useReleaseHold();
+  const [releaseOpen, setReleaseOpen] = useState(false);
   const user = useAuthStore((s) => s.user);
   const [form, setForm] = useState<EnquiryFormValue | null>(null);
   const [progress, setProgress] = useState(0);
@@ -275,7 +301,7 @@ export default function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) 
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4 sm:p-6">
-      <Summary data={data} onConvertGuest={toGuest} convertingGuest={convertGuest.isPending} />
+      <Summary data={data} onConvertGuest={toGuest} convertingGuest={convertGuest.isPending} onRelease={() => setReleaseOpen(true)} />
 
       {/* On phones the AI call comes right after the summary; on desktop it sits in the side column. */}
       {calls.length > 0 && <div className="lg:hidden"><AiCalls calls={calls} /></div>}
@@ -334,6 +360,22 @@ export default function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) 
         </div>
       </div>
 
+      <ConfirmDialog
+        open={releaseOpen}
+        onOpenChange={setReleaseOpen}
+        title="Release the held rooms?"
+        description="The rooms go back on sale for these dates. The enquiry stays, so you can still follow up."
+        confirmLabel="Release rooms"
+        pending={releaseHold.isPending}
+        onConfirm={() => releaseHold.mutate(data.id, {
+          onSuccess: () => {
+            setReleaseOpen(false);
+            toast.success('Rooms released');
+            refetch();
+          },
+          onError: (err) => toast.error(errorMessage(err, 'Could not release the rooms')),
+        })}
+      />
       <ConfirmDialog
         open={dropId !== ''}
         onOpenChange={(next) => { if (!next) setDropId(''); }}

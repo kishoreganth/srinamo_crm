@@ -27,6 +27,13 @@ class Settings(BaseSettings):
     N8N_WEBHOOK_SECRET: str = ""
     WHATSAPP_ENABLED: bool = False
     WHATSAPP_PHONE_NUMBER_ID: str = ""
+    # Where WhatsApp messages go: "n8n" (Meta Cloud API through the n8n/ workflows) or "zoft" (the Zoft
+    # flow "SriNamo CRM WhatsApp", which checks ZOFT_WHATSAPP_SECRET and sends through Twilio).
+    WHATSAPP_PROVIDER: str = "n8n"
+    ZOFT_WHATSAPP_WEBHOOK_URL: str = ""
+    ZOFT_WHATSAPP_SECRET: str = ""
+    # Testing only: every WhatsApp goes to this number instead of the guest's ("" = off).
+    WHATSAPP_TEST_RECIPIENT: str = ""
     PUBLIC_BASE_URL: str = "http://localhost:8088"
     RESORT_MAP_URL: str = "https://maps.app.goo.gl/srinamofarms"
     REVIEW_URL: str = "https://g.page/r/srinamofarms/review"
@@ -50,6 +57,10 @@ class Settings(BaseSettings):
     # Largest recording downloaded from Zoft (WAV, about 5.6 MB a minute) before it is
     # turned into a small MP3. A file kept as WAV (no ffmpeg) is refused above this.
     ZOFT_RECORDING_MAX_BYTES: int = 400 * 1024 * 1024
+    # The Zoft AI assistant's live calls into the CRM during a phone call: check room availability
+    # and hold rooms (unpaid) for a caller who wants to book. Every call carries AGENT_API_KEY.
+    AGENT_API_ENABLED: bool = False
+    AGENT_API_KEY: str = ""
     # Emails (booking confirmation, day-before reminder, new-call alert) go out through the Zoft
     # "SriNamo CRM emails" flow, which checks ZOFT_EMAIL_SECRET and sends from its Gmail.
     EMAIL_ENABLED: bool = False

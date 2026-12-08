@@ -77,7 +77,11 @@ async def blocked_room_ids(
     db: AsyncSession,
     check_in: datetime,
     check_out: datetime,
+    *,
+    ignore_enquiry_id: str | None = None,
 ) -> set[str]:
+    """Rooms taken over the range by an active booking or block. ignore_enquiry_id leaves out that
+    enquiry's own reservation hold, so staff converting it to a booking can pick the held rooms."""
     now = datetime.now(timezone.utc)
     booked_q = await db.execute(
         select(Booking.roomId).where(
@@ -101,13 +105,14 @@ async def blocked_room_ids(
     )
     ids.update(row[0] for row in extra_q.all())
 
-    block_q = await db.execute(
-        select(InventoryBlock).where(
-            InventoryBlock.start < check_out,
-            InventoryBlock.end > check_in,
-            or_(InventoryBlock.expiresAt.is_(None), InventoryBlock.expiresAt > now),
-        )
+    block_stmt = select(InventoryBlock).where(
+        InventoryBlock.start < check_out,
+        InventoryBlock.end > check_in,
+        or_(InventoryBlock.expiresAt.is_(None), InventoryBlock.expiresAt > now),
     )
+    if ignore_enquiry_id:
+        block_stmt = block_stmt.where(or_(InventoryBlock.enquiryId.is_(None), InventoryBlock.enquiryId != ignore_enquiry_id))
+    block_q = await db.execute(block_stmt)
     all_rooms = False
     for block in block_q.scalars().all():
         if block.roomId is None:

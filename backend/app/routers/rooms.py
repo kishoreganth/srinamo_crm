@@ -36,6 +36,7 @@ async def get_available_rooms(
     checkIn: str = Query(...),
     checkOut: str = Query(...),
     roomTypeId: str = Query(None),
+    enquiryId: str = Query(None),
     user=Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -46,7 +47,7 @@ async def get_available_rooms(
         raise HTTPException(400, "Check-out must be after check-in")
 
     from app.services.inventory import blocked_room_ids
-    booked_ids = list(await blocked_room_ids(db, ci, co))
+    booked_ids = list(await blocked_room_ids(db, ci, co, ignore_enquiry_id=enquiryId))
 
     # Room.status is the room's state right now (occupied, cleaning, ...). It
     # only decides availability for a stay that starts today. Future dates are

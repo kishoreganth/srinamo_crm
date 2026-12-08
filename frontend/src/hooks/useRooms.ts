@@ -32,14 +32,16 @@ export function useRoomStatusBoard() {
   });
 }
 
-export function useAvailableRooms(checkIn?: string, checkOut?: string, roomTypeId?: string) {
+/** enquiryId: count that enquiry's own reservation hold as free (converting it to a booking). */
+export function useAvailableRooms(checkIn?: string, checkOut?: string, roomTypeId?: string, enquiryId?: string | null) {
   return useQuery({
-    queryKey: ['rooms', 'available', checkIn, checkOut, roomTypeId],
+    queryKey: ['rooms', 'available', checkIn, checkOut, roomTypeId, enquiryId || ''],
     queryFn: async () => {
       const params: Record<string, string> = {};
       if (checkIn) params.checkIn = checkIn;
       if (checkOut) params.checkOut = checkOut;
       if (roomTypeId) params.roomTypeId = roomTypeId;
+      if (enquiryId) params.enquiryId = enquiryId;
       const res = await api.get<Room[]>('/rooms/available', { params });
       return res.data;
     },
