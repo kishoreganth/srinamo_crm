@@ -79,6 +79,25 @@ def _count(value) -> int:
     return int(match.group()) if match else 0
 
 
+async def _below_minimum(db: AsyncSession, body: StayBody) -> dict | None:
+    """The resort's smallest group (AGENT_MIN_GUESTS): a smaller party gets a polite answer for the
+    assistant to pass on, and nothing is checked or held. None when the group is big enough."""
+    minimum = get_settings().AGENT_MIN_GUESTS
+    people = _count(body.adults) + _count(body.children)
+    if minimum <= 0 or people <= 0 or people >= minimum:
+        return None
+    from app.models import ResortProfile
+
+    row = await db.get(ResortProfile, "default")
+    free_age = row.childFreeAge if row is not None and row.childFreeAge is not None else 5
+    resort = (row.name if row is not None and row.name else "") or "The resort"
+    return {"ok": False, "available": False, "reserved": False, "people": people, "message": (
+        f"NOT ACCEPTED: {resort} takes bookings for groups of {minimum} or more people; this request is for "
+        f"{people}. Children under {free_age} are complimentary. Tell the caller this politely and professionally. "
+        f"Do not offer other dates or reserve. If they say more people will come, check again with the new number."
+    )}
+
+
 def _stay(body: StayBody):
     day = "day" in body.what_for.lower() and "stay" not in body.what_for.lower()
     nights = _count(body.nights) if body.nights not in (None, "") else None
@@ -87,6 +106,9 @@ def _stay(body: StayBody):
 
 @router.post("/availability", dependencies=[Depends(require_agent)])
 async def availability(body: StayBody, db: AsyncSession = Depends(get_db)):
+    small = await _below_minimum(db, body)
+    if small:
+        return small
     try:
         stay = _stay(body)
         answer = await check_availability(db, stay, _count(body.adults), _count(body.children), body.room_type[:60])
@@ -103,6 +125,9 @@ async def reservations(body: ReserveBody, db: AsyncSession = Depends(get_db)):
             "NOT RESERVED: weddings, events and parties are arranged by the team, not held by phone. "
             "Take an enquiry with save_enquiry and tell the caller the team will call them back."
         )}
+    small = await _below_minimum(db, body)
+    if small:
+        return small
     call_id = (body.call.ultravoxCallId or body.call.twilioCallSid or "").strip()[:200]
     if not call_id:
         # Holds only come from real calls. Chats and Zoft's publish tests (no call id) never hold rooms.

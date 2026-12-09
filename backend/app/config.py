@@ -61,6 +61,9 @@ class Settings(BaseSettings):
     # and hold rooms (unpaid) for a caller who wants to book. Every call carries AGENT_API_KEY.
     AGENT_API_ENABLED: bool = False
     AGENT_API_KEY: str = ""
+    # Smallest group the resort takes (adults and children together). The assistant's room check and
+    # hold refuse smaller groups politely. 0 = no minimum.
+    AGENT_MIN_GUESTS: int = 0
     # Emails (booking confirmation, day-before reminder, new-call alert) go out through the Zoft
     # "SriNamo CRM emails" flow, which checks ZOFT_EMAIL_SECRET and sends from its Gmail.
     EMAIL_ENABLED: bool = False

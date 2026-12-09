@@ -306,3 +306,20 @@ def test_missed_call_alert_is_labelled_as_missed():
                        startedAt=datetime.now(timezone.utc), durationSec=60, transcript="Agent: Hello.\nUser: I want a room.")
     subject, _ = call_alert(talked, None, resort, links)
     assert subject.startswith("Call back")
+
+
+async def test_groups_below_the_minimum_are_turned_away_politely(client, made, monkeypatch):
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "AGENT_MIN_GUESTS", 10)
+    day = _day()
+    small = (await _ask(client, "availability", {"what_for": "Farm stay", "check_in": day.isoformat(), "nights": "1",
+                                                 "adults": "4", "children": "2"})).json()
+    assert small["ok"] is False and small["message"].startswith("NOT ACCEPTED")
+    assert "10 or more" in small["message"] and "complimentary" in small["message"] and "for 6" in small["message"]
+    held = await _reserve(client, made, day, people="8", call={"ultravoxCallId": f"small-{uuid.uuid4()}"})
+    assert held["reserved"] is False and held["message"].startswith("NOT ACCEPTED")
+    big = (await _ask(client, "availability", {"what_for": "Farm stay", "check_in": day.isoformat(), "nights": "1",
+                                               "adults": "8", "children": "2"})).json()
+    assert not big["message"].startswith("NOT ACCEPTED")
+
