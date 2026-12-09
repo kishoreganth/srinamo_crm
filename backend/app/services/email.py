@@ -22,7 +22,7 @@ from app.models import EmailOutbox
 MAX_ATTEMPTS = 3
 # Tests swap in an httpx.MockTransport here; production leaves it None (real HTTP).
 TRANSPORT: httpx.AsyncBaseTransport | None = None
-KINDS = ("booking-confirmation", "checkin-reminder", "call-alert", "reservation-alert", "test")
+KINDS = ("booking-confirmation", "checkin-reminder", "call-alert", "reservation-alert", "booking-change", "test")
 _EMAIL = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")
 
 

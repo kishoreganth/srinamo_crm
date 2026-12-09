@@ -150,10 +150,10 @@ async def test_reserve_holds_rooms_once_per_call_and_blocks_staff(client, made):
 
     day = _day()
     call = {"ultravoxCallId": f"test-{uuid.uuid4()}", "callerNumber": "+91 98765 00001"}
-    first = await _reserve(client, made, day, people="6", call=call, food_preference="Veg")
+    first = await _reserve(client, made, day, people="6", call=call, food_preference="Veg", phone="")
     assert first["reserved"] is True and first["message"].startswith("RESERVED (not confirmed, unpaid)")
-    assert "9 8 7 6 5 0 0 0 0 1" in first["message"]  # the caller ID wins over the typed number
-    again = await _reserve(client, made, day, people="6", call=call)
+    assert "9 8 7 6 5 0 0 0 0 1" in first["message"]  # no number given on a call: the caller ID
+    again = await _reserve(client, made, day, people="6", call=call, phone="")
     assert again["message"].startswith("ALREADY RESERVED") and again["roomsHeld"] == first["roomsHeld"]
 
     headers = await _login(client)
@@ -322,4 +322,14 @@ async def test_groups_below_the_minimum_are_turned_away_politely(client, made, m
     big = (await _ask(client, "availability", {"what_for": "Farm stay", "check_in": day.isoformat(), "nights": "1",
                                                "adults": "8", "children": "2"})).json()
     assert not big["message"].startswith("NOT ACCEPTED")
+
+
+async def test_a_number_the_guest_asked_for_wins_and_caller_id_is_kept(client, made):
+    day = _day()
+    call = {"ultravoxCallId": f"other-{uuid.uuid4()}", "callerNumber": "+91 98765 00002"}
+    held = await _reserve(client, made, day, people="10", call=call, phone="+91 98765 44444")
+    assert held["reserved"] is True and "9 8 7 6 5 4 4 4 4 4" in held["message"]
+    headers = await _login(client)
+    enquiry = (await client.get(f"/api/enquiries/{held['enquiryId']}", headers=headers)).json()
+    assert enquiry["phone"] == "919876544444" and enquiry["alternatePhone"] == "919876500002"
 

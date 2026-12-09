@@ -20,6 +20,7 @@ const KIND_LABEL: Record<string, string> = {
   'checkin-reminder': 'Day-before reminder',
   'call-alert': 'New call alert',
   'reservation-alert': 'Reservation held',
+  'booking-change': 'Booking change by guest',
   test: 'Test',
 };
 

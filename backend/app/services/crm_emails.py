@@ -116,3 +116,21 @@ async def queue_reservation_alert(db: AsyncSession, enquiry_id: str) -> EmailOut
                               idempotency_key=key, related_type="Enquiry", related_id=enquiry.id)
     await db.commit()
     return await dispatch(db, row)
+
+
+async def queue_booking_change_alert(db: AsyncSession, *, kind: str, item, before: str, after: str, what: str,
+                                     enquiry_id: str | None) -> EmailOutbox | None:
+    """Email the resort when a guest changes, cancels or adds a note to a booking on a call with the AI assistant."""
+    from app.services.email_templates import booking_change_alert, resort_info
+
+    resort = await resort_info(db)
+    base = get_settings().PUBLIC_BASE_URL.rstrip("/")
+    link = f"{base}/enquiries/{enquiry_id}" if enquiry_id else (f"{base}/bookings/{item.booking.id}" if getattr(item, "booking", None) else "")
+    subject, html = booking_change_alert(kind, item, before, after, what, resort, {"open": link})
+    key = f"email:booking-change:{kind}:{item.ref}:{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S%f')}"
+    row = await enqueue_email(db, kind="booking-change", to=resort.get("email"), subject=subject, html=html,
+                              idempotency_key=key, related_type="Enquiry" if enquiry_id else "Booking",
+                              related_id=enquiry_id or getattr(getattr(item, "booking", None), "id", None))
+    await db.commit()
+    return await dispatch(db, row)
+

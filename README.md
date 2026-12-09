@@ -229,6 +229,16 @@ Staff buttons in the CRM enqueue a message, check consent and DND, then POST to 
 
 `N8N_BLOCK_ENV_ACCESS_IN_NODE=false` lets Code nodes read `$env` (used for `N8N_WEBHOOK_SECRET`). Only trusted admins may edit n8n workflows.
 
+### Existing bookings by phone
+
+A caller can check, change or cancel a booking they already have. The assistant finds it only by the number they are calling from (the phone server's caller ID, matched on the last ten digits of the guest's or enquiry's phone); a number typed or said never looks anything up.
+
+- `POST /api/agent/bookings/find` `{call {callerNumber}}`: upcoming unpaid holds and confirmed bookings for that number (`FOUND …`, `NONE FOUND …`, `NOT FOUND …`), each with a ref (the booking code, or `HOLD-xxxxxx`).
+- `POST /api/agent/bookings/change` `{ref, action (change|cancel), check_in, nights, adults, children, room_type, food_preference, details, call}`:
+  - Unpaid holds change at once: new dates, nights, people or room type are planned again under lock (if nothing fits, the old hold stays exactly as it was), food and notes are saved, and a cancellation releases the rooms and marks the enquiry Lost. The `AGENT_MIN_GUESTS` rule applies.
+  - Confirmed bookings: food and notes are added to the booking's special requests at once. A change of dates, people or rooms, or a cancellation, becomes a change request for the team: one open enquiry per booking ("Change request from the guest…", linked to the booking, due today). Payment, price differences and refunds stay with staff.
+  - Every change emails the resort (kind `booking-change`).
+
 ### WhatsApp through Zoft
 
 Set `WHATSAPP_PROVIDER=zoft` to send the same outbox messages through the Zoft flow "SriNamo CRM WhatsApp" instead of n8n. The CRM POSTs `{templateKey, language, to, values {"1": …}, text}` to `ZOFT_WHATSAPP_WEBHOOK_URL` with the header `x-srinamo-secret: ZOFT_WHATSAPP_SECRET`. The flow sends through Twilio and answers with Twilio's message id, which marks the row SENT; failures retry like the n8n route.

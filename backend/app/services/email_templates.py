@@ -388,3 +388,40 @@ def reservation_alert(enquiry: Any, hold: dict, resort: dict, links: dict) -> tu
     return subject, _layout(resort, "New reservation: call to take payment", body,
                             preheader=f"Rooms held for {name}, {dates}. Unpaid: call to take payment.",
                             footer_note="Sent by the SriNamo CRM when the AI assistant holds rooms for a caller.")
+
+
+def booking_change_alert(kind: str, item: Any, before: str, after: str, what: str, resort: dict, links: dict) -> tuple[str, str]:
+    """To the resort, when a guest changes or cancels a booking on a call with the AI assistant.
+    kind: hold-changed, hold-cancelled, change-request, cancel-request or booking-note."""
+    name = item.name or "A guest"
+    number = item.phone or ""
+    dates = date_range(item.stay.enquiry_check_in, item.stay.enquiry_check_out)
+    phone = f'<a href="tel:+{_e(number)}" style="color:{C["ink"]};text-decoration:none">+{_e(number)}</a>'
+    ref = item.ref if item.kind == "booking" else ""
+    titles = {
+        "hold-changed": ("Reservation changed by the guest", f"Reservation changed: {_join(name, dates, _guests(item.adults, item.children))} (payment pending)",
+                         "The guest changed their unpaid reservation on a call with the AI assistant. The rooms below are held now; the old ones are released. Please call to confirm the price and take payment."),
+        "hold-cancelled": ("Reservation cancelled by the guest", f"Reservation cancelled by the guest: {_join(name, dates)}",
+                           "The guest cancelled their unpaid reservation on a call with the AI assistant. The rooms are released; nothing was paid."),
+        "change-request": ("Change request: please call the guest", f"Change request: {_join(name, ('booking ' + ref) if ref else '', what)}",
+                           "The guest asked the AI assistant to change their confirmed booking. Nothing is changed yet: please call them, agree the change and any price difference, and update the booking."),
+        "cancel-request": ("Cancellation request: please call the guest", f"Cancellation request: {_join(name, ('booking ' + ref) if ref else '', dates)}",
+                           "The guest asked the AI assistant to cancel their confirmed booking. Nothing is cancelled yet: please call them about the cancellation and any refund."),
+        "booking-note": ("A note from the guest", f"Guest note for {('booking ' + ref) if ref else 'a reservation'}: {name}",
+                         "The guest added the note below on a call with the AI assistant. It is saved on the booking's special requests."),
+    }
+    heading, subject, intro = titles[kind]
+    pairs = [("Booking", _e(ref or "Unpaid reservation")), ("Was", _e(before))]
+    if after:
+        pairs.append(("Now" if kind == "hold-changed" else "Asked", _e(after)))
+    if what and kind not in ("hold-changed",):
+        pairs.append(("Details", _e(what)))
+    body = (
+        _p(intro)
+        + _panel(phone, _e(name))
+        + _rows(pairs)
+        + (_button(links["open"], "Open in the CRM") if links.get("open") else "")
+    )
+    return subject, _layout(resort, heading, body, preheader=subject,
+                            footer_note="Sent by the SriNamo CRM when a guest changes a booking on a call with the AI assistant.")
+

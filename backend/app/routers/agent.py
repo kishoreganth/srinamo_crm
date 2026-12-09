@@ -1,5 +1,6 @@
-"""The Zoft AI assistant's live calls into the CRM during a call: room availability and unpaid
-reservation holds (app/services/reservations.py).
+"""The Zoft AI assistant's live calls into the CRM during a call: room availability, unpaid
+reservation holds (app/services/reservations.py), and the caller's own existing bookings, found by the
+number they are calling from (app/services/existing_bookings.py).
 
 Reached only with AGENT_API_KEY in the x-srinamo-agent-key header, and only when
 AGENT_API_ENABLED. Answers are written for the assistant to act on: outcomes the caller can do
@@ -160,6 +161,58 @@ async def reservations(body: ReserveBody, db: AsyncSession = Depends(get_db)):
         except Exception:  # the hold stands; the email outbox logs and retries its own failures
             log.exception("could not queue the reservation alert for %s", answer["enquiryId"])
             await db.rollback()
+    return answer
+
+
+class FindBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    call: CallContext = CallContext()
+
+
+class ChangeBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    ref: str = ""
+    action: str = "change"  # change or cancel
+    check_in: str = ""
+    nights: str | int | None = None
+    adults: str | int | None = None
+    children: str | int | None = None
+    room_type: str = ""
+    food_preference: str = ""
+    details: str = ""
+    call: CallContext = CallContext()
+
+
+@router.post("/bookings/find", dependencies=[Depends(require_agent)])
+async def find_bookings(body: FindBody, db: AsyncSession = Depends(get_db)):
+    """The caller's upcoming holds and bookings, found only by the number they are calling from."""
+    from app.services.existing_bookings import find_answer, find_items, last10
+
+    caller = body.call.callerNumber
+    items = await find_items(db, caller) if last10(caller) else []
+    log.info("agent booking lookup for caller …%s: %d found", last10(caller)[-4:] or "none", len(items))
+    return find_answer(items, bool(last10(caller)))
+
+
+@router.post("/bookings/change", dependencies=[Depends(require_agent)])
+async def change_booking(body: ChangeBody, db: AsyncSession = Depends(get_db)):
+    """Change or cancel one of the caller's own bookings (see app/services/existing_bookings.py)."""
+    from app.services.existing_bookings import change
+
+    call_id = (body.call.ultravoxCallId or body.call.twilioCallSid or "").strip()[:200]
+    for attempt in (1, 2):
+        try:
+            answer = await change(
+                db, caller_number=body.call.callerNumber, ref=body.ref[:60], action=body.action[:20],
+                check_in=body.check_in[:20], nights=body.nights, adults=body.adults, children=body.children,
+                room_type=body.room_type[:60], food=body.food_preference[:500], details=body.details[:1000], call_id=call_id,
+            )
+            break
+        except DBAPIError as exc:  # a deadlock with a staff booking on the same rooms: try once more
+            await db.rollback()
+            if attempt == 2 or "deadlock" not in str(exc).lower():
+                raise
+    log.info("agent booking change %s for ref %s: %s", body.action, body.ref or "-", answer["message"].split(":", 1)[0])
     return answer
 
 

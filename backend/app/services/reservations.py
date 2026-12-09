@@ -329,9 +329,14 @@ async def reserve(
         raise StayError("the caller's name is missing")
     own = await _resort_numbers(db)
     caller = _real_phone(caller_number)
-    number = caller if caller and caller not in own else _real_phone(phone)
-    if number in own:
-        number = ""
+    caller = "" if caller in own else caller
+    given = _real_phone(phone)
+    given = "" if given in own else given
+    # On a call the assistant sends phone only when the guest asked to be reached on another number, and
+    # the phone server reads that number back digit by digit before the hold, so the guest's choice wins.
+    # The caller ID is kept as the alternate number. With no number given, the caller ID is used.
+    number = given or caller
+    alternate = caller if given and caller and caller != given else None
     if not number:
         raise StayError("no mobile number for the caller: ask for it and call reserve_stay again")
 
@@ -381,7 +386,7 @@ async def reserve(
     from app.services.zoft_sync import _guest_for
 
     values = dict(
-        callerName=name, phone=number, enquiryType=kind,
+        callerName=name, phone=number, alternatePhone=alternate, enquiryType=kind,
         preferredCheckIn=stay.enquiry_check_in, preferredCheckOut=stay.enquiry_check_out,
         adults=int(adults or 0), children=int(children or 0), foodPreference=(food or "").strip()[:500] or None,
         status=EnquiryStatus.FOLLOW_UP, nextFollowUpAt=datetime.now(timezone.utc),
