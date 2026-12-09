@@ -13,42 +13,13 @@ sys.path.insert(0, os.path.dirname(__file__))
 from app.config import get_settings
 from app.models import (
     Base, User, RoomType, Room, RoomStatus, MenuItem, Activity,
-    Guest, Booking, Partner, DayPackage, Amenity,
+    Guest, Booking, DayPackage, Amenity,
 )
 from app.services.phone import normalize_phone
 
 # Public business numbers from company websites / listings. First 5 are the desk sheet.
-PARTNERS = [
-    {"name": "V Wedding Planner", "phone": "9444759920", "type": "PLANNER", "firm": "V Wedding Planner", "location": "Sunguvarchatram", "tier": "Local", "email": "vweddingplanner2@gmail.com", "rate": 10, "notes": "Desk sheet. Event planner. Alt 8668193456. Branches Ambattur / Kanchipuram."},
-    {"name": "Chennai Corporate Events", "phone": "9841435108", "type": "PLANNER", "firm": "Chennai Event Management Service", "location": "Anna Nagar", "tier": "National", "email": "info@chennaieventmanagementservice.com", "rate": 10, "notes": "Desk sheet. Event planner."},
-    {"name": "EPIX Entertainment", "phone": "9884316816", "type": "CORPORATE", "firm": "Epix Entertainment", "location": "Guindy", "tier": "Chennai", "email": "marketing@epixentertainment.com", "rate": 10, "notes": "Desk sheet. Corporate planner. Ramapuram / Guindy."},
-    {"name": "DA Events", "phone": "9884055199", "type": "PLANNER", "firm": "DA Eventz", "location": "Ashok Nagar", "tier": "Chennai", "email": "punithan@daeventz.com", "rate": 10, "notes": "Desk sheet. Event planner. Also corporate work across Guindy / Sriperumbudur."},
-    {"name": "Aramm Events", "phone": "9884522335", "type": "CORPORATE", "firm": "Aramm Events", "location": "Thiruverkadu", "tier": "Chennai", "email": "selvaraj@arammevents.com", "rate": 10, "notes": "Desk sheet. Corporate planner. Office Velappanchavadi / Poonamallee High Road."},
-    {"name": "Oh Yes Events", "phone": "8939759966", "type": "PLANNER", "firm": "Oh Yes Events", "location": "Chromepet", "tier": "National", "email": "info@ohyesevents.com", "rate": 10, "notes": "Wedding + corporate. Also Bangalore / UAE. Alt 9003521140."},
-    {"name": "Aaha Decor Events", "phone": "7897444744", "type": "DECORATOR", "firm": "Aaha Decor Events", "location": "Chennai", "tier": "Chennai", "email": "info@aahadecorevents.com", "rate": 8, "notes": "Decor + wedding / corporate coordination."},
-    {"name": "Aki Event Management", "phone": "9344395663", "type": "PLANNER", "firm": "Aki Event Management", "location": "Royapuram", "tier": "Chennai", "email": "akieventmanagement@gmail.com", "rate": 10, "notes": "Wedding planners. WhatsApp alt 9363505663."},
-    {"name": "OM Events", "phone": "8939174777", "type": "CORPORATE", "firm": "OM Events", "location": "Madipakkam", "tier": "Chennai", "email": "events@omeventschennai.com", "rate": 10, "notes": "Corporate-only. Offsites / conferences."},
-    {"name": "Inemai", "phone": "9445668787", "type": "PLANNER", "firm": "Inemai", "location": "Porur", "tier": "Local", "email": "mail@inemai.com", "rate": 10, "notes": "West Chennai / Sriperumbudur / Kanchipuram coverage."},
-    {"name": "Aalam Event", "phone": "9095250984", "type": "PLANNER", "firm": "Aalam Event", "location": "Guindy", "tier": "Chennai", "email": None, "rate": 10, "notes": "Wedding + corporate. SIDCO Guindy."},
-    {"name": "Scube Corporate Solutions", "phone": "9500009232", "type": "CORPORATE", "firm": "Scube Corporate Solutions", "location": "Ambattur", "tier": "Chennai", "email": None, "rate": 10, "notes": "Corporate events / exhibits. VGN Oval Garden."},
-    {"name": "Saviour Progress", "phone": "9677823971", "type": "CORPORATE", "firm": "Saviour Progress", "location": "Porur", "tier": "Local", "email": "saviourprogress@gmail.com", "rate": 10, "notes": "Corporate. Also Sriperumbudur office. Alt 9677823998."},
-    {"name": "Lumea Eventz", "phone": "6381309270", "type": "PLANNER", "firm": "Lumea Eventz", "location": "Tambaram West", "tier": "Chennai", "email": "lumeaeventz@gmail.com", "rate": 10, "notes": "Wedding + corporate. Tambaram belt."},
-    {"name": "Hosanna Decors & Events", "phone": "9840788001", "type": "DECORATOR", "firm": "Hosanna Decors & Events", "location": "Nandambakkam", "tier": "Chennai", "email": "hosannadecorations07@gmail.com", "rate": 8, "notes": "Decor + exhibitions opp. Chennai Trade Centre. Alt 9884883718."},
-    {"name": "Pranaya Weddings", "phone": "9841079573", "type": "PLANNER", "firm": "Pranaya", "location": "Kottivakkam", "tier": "National", "email": "sriram.kalyanasundaram@gmail.com", "rate": 10, "notes": "Luxury wedding planner. Also Pondicherry / Mysore."},
-    {"name": "Kanaiyaazhi Weddings", "phone": "9344943161", "type": "PLANNER", "firm": "Kanaiyaazhi Weddings", "location": "Arumbakkam", "tier": "Chennai", "email": "kanaiyazhi01@gmail.com", "rate": 10, "notes": "Full-service wedding planner. Alt 9629148371."},
-    {"name": "The Wingmen Events", "phone": "8939894099", "type": "PLANNER", "firm": "The Wingmen", "location": "Adyar", "tier": "Chennai", "email": "info@thewingmen.events", "rate": 10, "notes": "Wedding + corporate + social."},
-    {"name": "Dvine Event Management", "phone": "9884442619", "type": "PLANNER", "firm": "Dvine Event Management", "location": "Anna Nagar", "tier": "Chennai", "email": None, "rate": 10, "notes": "W126 3rd Avenue Anna Nagar."},
-    {"name": "Tinderbox Events", "phone": "9940099227", "type": "CORPORATE", "firm": "Tinderbox Events", "location": "Adyar", "tier": "Chennai", "email": None, "rate": 10, "notes": "Corporate / launches / roadshows. Landline 044-43504717."},
-    {"name": "Porur GK Studio", "phone": "9840368958", "type": "PHOTOGRAPHER", "firm": "GK Studio", "location": "Porur", "tier": "Local", "email": "gopigkstudio@gmail.com", "rate": 8, "notes": "Wedding photography. Alt 9176885553. Offer sunrise pre-wedding slot."},
-    {"name": "SM Digital Studio", "phone": "9444679054", "type": "PHOTOGRAPHER", "firm": "SM Digital Studio", "location": "Poonamallee", "tier": "Local", "email": None, "rate": 8, "notes": "Local west-Chennai studio. Pre-wedding / wedding coverage."},
-    {"name": "Sri Jaya Studio", "phone": "9962156699", "type": "PHOTOGRAPHER", "firm": "Sri Jaya Studio", "location": "Porur", "tier": "Local", "email": None, "instagram": None, "rate": 8, "notes": "Mt Poonamallee Road. Alt 9789022880."},
-    {"name": "Together App", "phone": None, "type": "INFLUENCER", "firm": "togetherapp.in", "location": "Chennai", "tier": "Chennai", "email": None, "instagram": "togetherapp.in", "rate": 0, "notes": "Reached out. Ready to post about Srinamo Farms. 21K followers. Stranger meetup dinners. Invite for a farm collab / hosted table."},
-    {"name": "Chennaites", "phone": None, "type": "INFLUENCER", "firm": "Explore Chennai page", "location": "Chennai", "tier": "Chennai", "email": None, "instagram": "chennaites", "rate": 0, "notes": "Reached out. Ready to post about Srinamo Farms. 213K followers. City showcase / explore Chennai. Invite for a feature."},
-    {"name": "Unseen Chennai", "phone": None, "type": "INFLUENCER", "firm": "Explore Chennai page", "location": "Chennai", "tier": "National", "email": None, "instagram": "unseenchennai", "rate": 0, "notes": "Reached out. Ready to post about Srinamo Farms. 618K followers. City showcase. Invite for a farm feature."},
-    {"name": "Things2Do In Chennai", "phone": None, "type": "INFLUENCER", "firm": "Explore Chennai page", "location": "Chennai", "tier": "Chennai", "email": None, "instagram": "things2doinchennai", "rate": 0, "notes": "Reached out. Ready to post about Srinamo Farms. 343K followers. Things to do / stay / food in Chennai. Invite for a listing + Reels."},
-    {"name": "Wanderlust Prachi", "phone": None, "type": "INFLUENCER", "firm": "Staycation influencer", "location": "Chennai", "tier": "Chennai", "email": None, "instagram": "wanderlost_prachi", "rate": 0, "notes": "Reached out. Ready to post about Srinamo Farms. 55K followers. Staycation / travel creator (IG @wanderlost_prachi). Hosted stay invite."},
-    {"name": "Foodtalk Chennai", "phone": None, "type": "INFLUENCER", "firm": "Marwari foodie", "location": "Chennai", "tier": "Chennai", "email": None, "instagram": "foodtalk_chennai", "rate": 0, "notes": "Reached out. Ready to post about Srinamo Farms. 130K followers. Veg / Marwari food influencer. Hosted thali + farm Reels invite."},
-]
+# Partners are added by the resort's staff in the CRM. The built-in partner list was removed on
+# 2026-12-09 at the resort's request, so a deleted partner is never added back on start-up.
 
 
 async def _replace_rooms(db: AsyncSession, room_type_data: list, real_numbers: list[str]) -> None:
@@ -264,37 +235,6 @@ async def main():
         await db.execute(text("ALTER TYPE \"PartnerType\" ADD VALUE IF NOT EXISTS 'INFLUENCER'"))
         await db.commit()
 
-        added_partners = 0
-        for p in PARTNERS:
-            phone = normalize_phone(p["phone"]) if p.get("phone") else None
-            if phone:
-                existing = await db.execute(select(Partner).where(Partner.phone == phone))
-                if existing.scalar_one_or_none():
-                    continue
-            by_name = await db.execute(select(Partner).where(Partner.name == p["name"]))
-            if by_name.scalar_one_or_none():
-                continue
-            ig = (p.get("instagram") or "").strip().lstrip("@") or None
-            if ig:
-                by_ig = await db.execute(select(Partner).where(Partner.instagram == ig))
-                if by_ig.scalar_one_or_none():
-                    continue
-            db.add(Partner(
-                name=p["name"],
-                type=p["type"],
-                phone=phone,
-                email=p["email"],
-                firm=p["firm"],
-                location=p["location"],
-                tier=p["tier"],
-                instagram=ig,
-                commissionRate=Decimal(str(p["rate"])),
-                notes=p["notes"],
-                isActive=True,
-            ))
-            added_partners += 1
-        await db.commit()
-        print(f"  Partners: {added_partners} new / {len(PARTNERS)} in seed list")
 
         # 5 deluxe rooms sleep 4. Three family suites sleep 12, 10 and 8.
         room_type_data = [
