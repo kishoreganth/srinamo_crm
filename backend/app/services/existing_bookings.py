@@ -237,7 +237,9 @@ async def change(
         return {"ok": True, "changed": False, "message": (
             "NO CHANGE: what you sent is the same as the booking. Ask the caller what they would like to change."
         )}
-    if item.kind == "hold" and item.stay.first_day > today():
+    # Unpaid holds always change directly: they can never be checked in, so one whose arrival date has
+    # passed is a late or missed arrival, not a stay in progress, and moving it is as safe as any change.
+    if item.kind == "hold":
         return await _change_hold(db, item, wants_cancel, rooms_changed, new_stay, adults_after, children_after,
                                   room_type, food, details, call_id)
     return await _change_booking(db, item, wants_cancel, rooms_changed, new_stay, adults_after, children_after,
@@ -322,8 +324,8 @@ async def _change_hold(db, item: Item, cancel: bool, rooms_changed: bool, stay: 
 
 async def _change_booking(db, item: Item, cancel: bool, rooms_changed: bool, stay: Stay, adults: int, children: int,
                           room_type: str, food: str, details: str, call_id: str) -> dict:
-    """A confirmed booking (or a hold whose stay has started): notes are added at once; anything that
-    touches rooms, dates, people or money becomes a change request for the team."""
+    """A confirmed booking: notes are added at once; anything that touches rooms, dates, people or money
+    becomes a change request for the team."""
     b, e = item.booking, item.enquiry
     before = item.describe()
     asked: list[str] = []

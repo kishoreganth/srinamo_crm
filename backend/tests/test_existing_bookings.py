@@ -339,3 +339,45 @@ def test_change_email_subjects():
     subject, _ = booking_change_alert("hold-changed", hold, "was", "now", "now", resort, {})
     assert subject.startswith("Reservation changed: Arjun Rao") and subject.endswith("(payment pending)")
     assert datetime.now(timezone.utc)
+
+
+async def test_a_hold_whose_arrival_has_passed_can_still_be_moved(client, made):
+    # 2026-12-09 call: a reservation for 8 to 11 Dec, moved on 9 Dec to 18 to 21 Dec, went to the team as a
+    # request. An unpaid hold is never checked in, so it changes directly like any other hold.
+    from datetime import datetime, time
+
+    from app.database import async_session
+    from app.models import Enquiry, EnquirySource, EnquiryStatus, EnquiryType, InventoryBlock
+    from app.services.reservations import free_rooms, make_stay
+
+    caller = _num()
+    start = date.today() - timedelta(days=1)
+    async with async_session() as db:
+        room = (await free_rooms(db, make_stay(start, 3, False)))[0]
+        late = Enquiry(callerName="Late Arrival", phone=f"91{caller}", enquiryType=EnquiryType.ROOM_STAY,
+                       source=EnquirySource.AI_CALL, status=EnquiryStatus.FOLLOW_UP, adults=4, children=0)
+        db.add(late)
+        await db.flush()
+        db.add(InventoryBlock(roomId=room.id, start=datetime.combine(start, time.min),
+                              end=datetime.combine(start + timedelta(days=3), time.min), source="HOLD", enquiryId=late.id))
+        await db.commit()
+        made["enquiries"].add(late.id)
+
+    found = await _find(client, caller)
+    assert found["found"] == 1, found
+    new_day = _day()
+    moved = await _change(client, caller, ref=found["refs"][0], check_in=new_day.isoformat(), nights="3")
+    assert moved["changed"] is True and moved["message"].startswith("CHANGED"), moved
+    enquiry = await _enquiry(client, late.id)
+    assert enquiry["preferredCheckIn"].startswith(new_day.isoformat()) and enquiry["hold"]
+    assert not await _requests_for_enquiry_caller(caller)
+
+
+async def _requests_for_enquiry_caller(caller: str):
+    from app.database import async_session
+    from app.models import Enquiry
+
+    async with async_session() as db:
+        return (await db.execute(select(Enquiry).where(Enquiry.phone.like(f"%{caller}"),
+                                                       Enquiry.notes.like("Change request from the guest%")))).scalars().all()
+
