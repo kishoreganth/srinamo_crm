@@ -142,6 +142,11 @@ async def test_availability_answers_the_assistant_can_use(client, made):
     assert full["alternatives"] and all(a["checkIn"] != day.isoformat() for a in full["alternatives"])
     day_visit = (await _ask(client, "availability", {"what_for": "Day outing", "check_in": (day + timedelta(days=3)).isoformat(), "adults": "6"})).json()
     assert day_visit["available"] is True and "day visit" in day_visit["message"]
+    # A day group that does not fit the free rooms (none, that closed day): the team is asked to check.
+    crowd = (await _ask(client, "availability", {"what_for": "Day outing", "check_in": day.isoformat(), "adults": "12"})).json()
+    assert crowd["available"] is False and "day outing this large" in crowd["message"] and "save_enquiry" in crowd["message"]
+    stay_crowd = (await _ask(client, "availability", {"what_for": "Farm stay", "check_in": day.isoformat(), "nights": "1", "adults": "12"})).json()
+    assert stay_crowd["available"] is False and "day outing this large" not in stay_crowd["message"]
 
 
 async def test_reserve_holds_rooms_once_per_call_and_blocks_staff(client, made):
@@ -171,9 +176,20 @@ async def test_reserve_holds_rooms_once_per_call_and_blocks_staff(client, made):
     refused = await client.post("/api/bookings", headers=headers, json=booking)
     assert refused.status_code == 409 and "blocked" in refused.text
 
-    # Changing plans on the same call moves the hold instead of adding one.
-    moved = await _reserve(client, made, day + timedelta(days=7), people="2", call=call)
+    # Other details on the same call without replaces_earlier: a second booking. Nothing moves, the first stays held.
+    second = await _reserve(client, made, day + timedelta(days=7), people="2", call=call)
+    assert second["reserved"] is False and second["secondBooking"] is True
+    assert second["message"].startswith("NOT RESERVED, SECOND BOOKING") and "save_enquiry" in second["message"]
+    still = (await client.get(f"/api/enquiries/{first['enquiryId']}", headers=headers)).json()
+    assert still["preferredCheckIn"].startswith(day.isoformat()) and len(still["hold"]["rooms"]) == first["roomsHeld"]
+
+    # Changing plans on the same call (the assistant says so) moves the hold instead of adding one.
+    moved = await _reserve(client, made, day + timedelta(days=7), people="2", call=call, replaces_earlier="yes")
     assert moved["reserved"] is True and moved["enquiryId"] == first["enquiryId"]
+    # The answer says the earlier hold is gone, so the assistant never tells the caller both are held.
+    assert "REPLACES the reservation made earlier in this call" in moved["message"]
+    assert day.strftime("%a %d %b %Y") in moved["replaced"] and "6 adults" in moved["replaced"]
+    assert "replaced" not in again and "REPLACES" not in again["message"]
     enquiry = (await client.get(f"/api/enquiries/{first['enquiryId']}", headers=headers)).json()
     assert enquiry["preferredCheckIn"].startswith((day + timedelta(days=7)).isoformat()) and len(enquiry["hold"]["rooms"]) == 1
     freed = await client.post("/api/bookings", headers=headers, json=booking)  # the old dates are free again

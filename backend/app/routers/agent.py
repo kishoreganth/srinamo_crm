@@ -68,6 +68,7 @@ class ReserveBody(StayBody):
     food_preference: str = ""
     details: str = ""
     language: str = ""
+    replaces_earlier: str = ""  # "yes" only when the caller changed a reservation already held on this call
     call: CallContext = CallContext()
 
 
@@ -140,7 +141,7 @@ async def reservations(body: ReserveBody, db: AsyncSession = Depends(get_db)):
         adults=_count(body.adults), children=_count(body.children), name=body.name, phone=body.phone,
         email=body.email, food=body.food_preference, what_for=body.what_for, details=body.details,
         language=body.language, call_id=call_id, caller_number=body.call.callerNumber,
-        channel="phone", room_type=body.room_type[:60],
+        channel="phone", room_type=body.room_type[:60], replaces_earlier=body.replaces_earlier,
     )
     for attempt in (1, 2):
         try:

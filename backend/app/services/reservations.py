@@ -267,6 +267,8 @@ async def check_availability(db: AsyncSession, stay: Stay, adults: int, children
                else "Every room is taken on those dates. ")
             + (f"Nearby dates with room for the whole group: {nearby}. Offer these. " if alternatives
                else "There is no room for the whole group in the two weeks around those dates either. ")
+            + ("A day outing this large may still be possible without rooms for everyone: offer to take an enquiry "
+               "with save_enquiry so the team can check. " if stay.day_outing else "")
             + "If the caller wants fewer people or other dates, check again with check_availability. "
             "If they still want the team to try, take an enquiry with save_enquiry."
         ),
@@ -320,9 +322,14 @@ def _real_phone(raw: str | None) -> str:
 async def reserve(
     db: AsyncSession, *, stay: Stay, adults: int, children: int, name: str, phone: str = "", email: str = "",
     food: str = "", what_for: str = "", details: str = "", language: str = "", call_id: str = "",
-    caller_number: str = "", channel: str = "phone", room_type: str = "",
+    caller_number: str = "", channel: str = "phone", room_type: str = "", replaces_earlier: str = "",
 ) -> dict:
-    """Hold rooms for a caller, once per call. Commits. Returns what the assistant should say."""
+    """Hold rooms for a caller, once per call. Commits. Returns what the assistant should say.
+
+    A call holds one reservation. Different details on the same call move it only when the assistant says
+    the caller changed that reservation (replaces_earlier "yes"); otherwise the first stays held and the
+    answer says a second booking goes to the team as an enquiry. A guest who wanted two bookings is never
+    left believing both are held while the first was quietly released."""
     people = _people(adults, children)
     name = re.sub(r"\s+", " ", (name or "").strip())[:120]
     if not name:
@@ -341,7 +348,9 @@ async def reserve(
         raise StayError("no mobile number for the caller: ask for it and call reserve_stay again")
 
     # One reservation per call: a repeat (or a change of plan) updates it instead of holding twice.
+    # When it replaces a different earlier hold, the answer says so, so the caller is never told both are held.
     enquiry = None
+    replaced = ""
     if call_id:
         enquiry = (await db.execute(select(Enquiry).where(Enquiry.zoftCallId == call_id).limit(1))).scalar_one_or_none()
     else:
@@ -357,6 +366,19 @@ async def reserve(
                 and (enquiry.adults or 0) == int(adults or 0) and (enquiry.children or 0) == int(children or 0))
         if current and same:
             return _reserved_answer(stay, adults, children, name, number, [b.room for b in current if b.room], already=True)
+        if current:
+            replaced = _enquiry_stay_text(enquiry)
+            if not _yes(replaces_earlier):
+                return {
+                    "ok": True, "reserved": False, "secondBooking": True, "stay": stay.text, "held": replaced,
+                    "message": (
+                        f"NOT RESERVED, SECOND BOOKING: this call already holds rooms for {replaced}, and that "
+                        "reservation stays held. If the caller is changing that reservation (other dates, nights, people "
+                        "or room), read the change back, and when they agree call reserve_stay again with the same details "
+                        "and replaces_earlier \"yes\". If this is a second, separate booking, take an enquiry with "
+                        "save_enquiry for it and tell them the team will call to arrange it; their first booking stays held."
+                    ),
+                }
 
     # Lock every free room (in id order, so two calls never deadlock), then decide on fresh data:
     # a staff booking or another call that committed meanwhile is seen, and one that comes after
@@ -415,7 +437,8 @@ async def reserve(
                        detail=f"Zoft AI assistant held {room_text} for {name}, {stay.text}, {people} people"
                               + (f" (call {call_id})" if call_id else ""))
     await db.commit()
-    return {**_reserved_answer(stay, adults, children, name, number, picked), "enquiryId": enquiry.id}
+    answer = _reserved_answer(stay, adults, children, name, number, picked, replaced=replaced)
+    return {**answer, "enquiryId": enquiry.id, **({"replaced": replaced} if replaced else {})}
 
 
 def _spoken(number: str) -> str:
@@ -424,13 +447,30 @@ def _spoken(number: str) -> str:
     return " ".join(local)
 
 
-def _reserved_answer(stay: Stay, adults: int, children: int, name: str, number: str, rooms: list[Room], already: bool = False) -> dict:
+def _yes(value: str) -> bool:
+    return (value or "").strip().lower().rstrip(".!") in {"yes", "y", "true", "1", "haan", "ha", "aam"}
+
+
+def _enquiry_stay_text(enquiry: Enquiry) -> str:
+    """The earlier reservation on this call, in words: "Thu 31 Dec 2026 to Sun 03 Jan 2027 (3 nights) for 20 adults"."""
+    first = enquiry.preferredCheckIn.date() if enquiry.preferredCheckIn else None
+    if not first:
+        return "the earlier dates"
+    day_outing = enquiry.enquiryType == EnquiryType.DAY_OUTING
+    nights = max(1, (enquiry.preferredCheckOut.date() - first).days) if enquiry.preferredCheckOut and not day_outing else 1
+    return f"{make_stay(first, nights, day_outing).text} for {_people_text(enquiry.adults or 0, enquiry.children or 0)}"
+
+
+def _reserved_answer(stay: Stay, adults: int, children: int, name: str, number: str, rooms: list[Room],
+                     already: bool = False, replaced: str = "") -> dict:
     head = "ALREADY RESERVED" if already else "RESERVED"
+    moved = (f"This REPLACES the reservation made earlier in this call ({replaced}): that one is no longer held. "
+             "Tell the caller their reservation is moved to these details. ") if replaced else ""
     return {
         "ok": True, "reserved": True, "roomsHeld": len(rooms), "stay": stay.text,
         "message": (
             f"{head} (not confirmed, unpaid): {plan_text(rooms)} held for {name}, "
-            f"{_people_text(adults, children)}, {stay.text}. Tell the caller the rooms are held for them, that the "
+            f"{_people_text(adults, children)}, {stay.text}. {moved}Tell the caller the rooms are held for them, that the "
             f"booking is confirmed only after payment, and that the team will call them on {_spoken(number)} "
             "to confirm the price and take payment. Do not take card, UPI or bank details, and do not quote prices."
         ),
