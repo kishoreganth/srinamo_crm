@@ -433,6 +433,11 @@ async def reserve(
             roomId=room.id, start=stay.start, end=stay.end, source=HOLD, expiresAt=None, enquiryId=enquiry.id,
             notes=f"Unpaid reservation: {name}, {people} people (AI phone call)",
         ))
+    if channel == "phone" and not enquiry.guestId:
+        # A caller whose number is not on the guest list yet becomes a guest (services/call_notes.py).
+        from app.services.call_notes import ensure_guest
+
+        enquiry.guestId = await ensure_guest(db, name=name, phone=number, call_id=call_id, language=language)
     await record_audit(db, user_id=None, action="CREATE", entity="Reservation", entity_id=enquiry.id,
                        detail=f"Zoft AI assistant held {room_text} for {name}, {stay.text}, {people} people"
                               + (f" (call {call_id})" if call_id else ""))

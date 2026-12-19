@@ -462,6 +462,9 @@ async def sync_enquiries(db: AsyncSession, client: ZoftClient) -> dict:
             ).limit(1))).scalar_one_or_none()
             if mine:
                 mine.zoftRecordId = row["id"]
+                from app.services.call_notes import adopt_saved_enquiry
+
+                await adopt_saved_enquiry(db, mine, fields)
                 if fields.get("notes"):
                     mine.notes = f"{mine.notes}\n\nAlso saved as an enquiry by the assistant:\n{fields['notes']}" if mine.notes else fields["notes"]
                 known.add(row["id"])
@@ -474,6 +477,12 @@ async def sync_enquiries(db: AsyncSession, client: ZoftClient) -> dict:
             takenByUserId=None,
         )
         enquiry.guestId = await _guest_for(db, fields["phone"])
+        if not enquiry.guestId and fields["source"] == EnquirySource.AI_CALL and fields["callerName"] != "Caller":
+            # A caller whose number is not on the guest list yet becomes a guest (services/call_notes.py).
+            from app.services.call_notes import ensure_guest
+
+            enquiry.guestId = await ensure_guest(db, name=fields["callerName"], phone=fields["phone"],
+                                                 call_id=fields["zoftCallId"] or "", language="")
         if fields["zoftCallId"]:
             call = (await db.execute(select(VoiceCall).where(or_(
                 VoiceCall.ultravoxCallId == fields["zoftCallId"],
@@ -605,6 +614,12 @@ async def sync_calls(db: AsyncSession, client: ZoftClient) -> dict:
         "callsSeen": len(seen),
         "callsMissing": len(seen - present),  # should always be 0
     }
+    # Calls that ended with no reservation and no saved enquiry become enquiries (services/call_notes.py),
+    # before the new-call email goes out, so the email links to the enquiry.
+    from app.services.call_notes import make_missing_enquiries
+
+    made = await make_missing_enquiries(db)
+    result.update({k: v for k, v in made.items() if v})
     if full_windows:
         # Zoft only lists each assistant's latest 200 calls: older ones may have scrolled past unseen.
         result["warning"] = f"Zoft returned its full window of {ZOFT_HISTORY_WINDOW} calls for {len(full_windows)} assistant(s); calls older than that are not listed by Zoft"

@@ -60,13 +60,37 @@ async def _free_room_id(day: date, nights: int) -> str:
     return rooms[0].id
 
 
+async def _guest_id_for(caller: str) -> str:
+    from sqlalchemy import select
+
+    from app.database import async_session
+    from app.models import Guest
+    from app.services.existing_bookings import _digits_col, last10
+
+    async with async_session() as db:
+        return (await db.execute(select(Guest.id).where(_digits_col(Guest.phone) == last10(caller), Guest.deletedAt.is_(None))
+                                 .limit(1))).scalar_one()
+
+
+async def _guest_first_name(guest_id: str) -> str:
+    from app.database import async_session
+    from app.models import Guest
+
+    async with async_session() as db:
+        return (await db.get(Guest, guest_id)).firstName
+
+
 async def _confirmed(client, made, caller, day, nights=3, adults=4, phone_style="{}"):
     headers = await _login(client)
     packages = (await client.get("/api/packages", headers=headers)).json()
     guest = await client.post("/api/guests", headers=headers,
                               json={"firstName": "Meera", "lastName": "Booked", "phone": phone_style.format(caller)})
-    assert guest.status_code in (200, 201), guest.text
-    body = {"guestId": guest.json()["id"], "roomId": await _free_room_id(day, nights), "packageId": packages[0]["id"],
+    if guest.status_code == 409:  # an earlier hold on this caller's call already added them as a guest
+        guest_id = await _guest_id_for(caller)
+    else:
+        assert guest.status_code in (200, 201), guest.text
+        guest_id = guest.json()["id"]
+    body = {"guestId": guest_id, "roomId": await _free_room_id(day, nights), "packageId": packages[0]["id"],
             "adults": adults, "checkIn": day.isoformat(), "checkOut": (day + timedelta(days=nights)).isoformat(), "source": "PHONE"}
     booked = await client.post("/api/bookings", headers=headers, json=body)
     assert booked.status_code in (200, 201), booked.text
@@ -130,7 +154,9 @@ async def test_a_caller_sees_only_their_own_upcoming_bookings(client, made):
     assert found["found"] == 2, found
     assert booking["bookingCode"] in found["refs"] and any(r.startswith("HOLD-") for r in found["refs"])
     assert found["refs"][0].startswith("HOLD-")  # soonest first
-    assert "Meera" in found["message"] and "held, unpaid" in found["message"]
+    # The booking's guest is the one the assistant added from the hold on this number (not a second "Meera").
+    first = await _guest_first_name(await _guest_id_for(mine))
+    assert first in found["message"] and "held, unpaid" in found["message"]
     assert theirs not in found["message"] and "0022" not in found["message"]  # no other caller, no room numbers
 
     assert (await _find(client, theirs))["found"] == 1

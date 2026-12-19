@@ -1102,6 +1102,49 @@ class SyncRun(Base):
     )
 
 
+class AgentCallNote(Base):
+    """What the Zoft AI assistant asked the CRM on one phone call (migration 011): the stay it checked,
+    the answer it got, and the caller's name once given. Written by the assistant's tools as the call
+    goes (routers/agent.py), so a call that ends with no reservation and no saved enquiry still
+    becomes an enquiry (services/call_notes.py). One row per call; later requests update it."""
+    __tablename__ = "AgentCallNote"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=_uuid)
+    # The call's Ultravox id (or the phone company's id when there is none), as the tools send it.
+    callId: Mapped[str] = mapped_column(String, nullable=False)
+    callerNumber: Mapped[str | None] = mapped_column(String, nullable=True)
+    whatFor: Mapped[str | None] = mapped_column(String, nullable=True)
+    checkIn: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    checkOut: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    dayOuting: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # The stay in words ("Sat 26 Dec 2026 to Sun 27 Dec 2026 (1 night)"), or the date as the
+    # assistant sent it when the CRM could not read it.
+    stayText: Mapped[str | None] = mapped_column(String, nullable=True)
+    adults: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    children: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    roomType: Mapped[str | None] = mapped_column(String, nullable=True)
+    # The CRM's last answer to the assistant (AVAILABLE…, NOT ACCEPTED…, NOT RESERVED…), shortened.
+    answer: Mapped[str | None] = mapped_column(Text, nullable=True)
+    name: Mapped[str | None] = mapped_column(String, nullable=True)
+    food: Mapped[str | None] = mapped_column(Text, nullable=True)
+    details: Mapped[str | None] = mapped_column(Text, nullable=True)
+    language: Mapped[str | None] = mapped_column(String, nullable=True)
+    # The caller asked about a booking they already have (find_booking / change_booking).
+    existingBooking: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # A guest the assistant added on this call; its name may be corrected later on the same call.
+    guestId: Mapped[str | None] = mapped_column(String, ForeignKey("Guest.id", ondelete="SET NULL"), nullable=True)
+    # Set once the call has been looked at after it ended: the enquiry made, or why none was.
+    enquiryId: Mapped[str | None] = mapped_column(String, ForeignKey("Enquiry.id", ondelete="SET NULL"), nullable=True)
+    outcome: Mapped[str | None] = mapped_column(String, nullable=True)
+    createdAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow)
+    updatedAt: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    __table_args__ = (
+        Index("AgentCallNote_callId_uidx", "callId", unique=True),
+        Index("AgentCallNote_open_idx", "outcome", "createdAt"),
+    )
+
+
 class SyncState(Base):
     """One row per background sync (name 'zoft'): when it last ran, and what it found."""
     __tablename__ = "SyncState"
