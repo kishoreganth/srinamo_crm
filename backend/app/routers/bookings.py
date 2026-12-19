@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import Optional
 from pydantic import BaseModel
 from enum import Enum
-from sqlalchemy import select, func
+from sqlalchemy import select, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from app.database import get_db
@@ -390,6 +390,7 @@ async def get_bookings(
     guestId: Optional[str] = None,
     from_date: Optional[str] = Query(None, alias="from"),
     to_date: Optional[str] = Query(None, alias="to"),
+    search: Optional[str] = None,
     page: int = Query(1, ge=1),
     limit: int = Query(20, ge=1, le=100),
     user=Depends(get_current_user),
@@ -411,6 +412,11 @@ async def get_bookings(
         if len(to_date) <= 10:
             range_end = range_end.replace(hour=23, minute=59, second=59)
         stmt = stmt.where(Booking.checkIn <= range_end, Booking.checkOut >= range_start)
+    if search and search.strip():
+        # Every booking, not just the page on screen: guest name, phone, email or the booking code.
+        from app.services.search import code_matches, guest_matches
+        stmt = stmt.join(Guest, Guest.id == Booking.guestId).where(
+            or_(code_matches(Booking.bookingCode, search), guest_matches(search)))
 
     count_stmt = select(func.count()).select_from(stmt.subquery())
     total_q = await db.execute(count_stmt)

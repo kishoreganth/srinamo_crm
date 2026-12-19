@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 
 /** A call the Zoft AI assistant answered or made, copied into the CRM by the worker. */
@@ -129,6 +129,9 @@ export interface CallActivity {
 export function useCalls(filters: CallFilters) {
   return useQuery({
     queryKey: ['calls', filters],
+    // A new search or filter keeps the current list on screen until its results arrive, so the page
+    // (and the search box being typed in) is not swapped for a loading placeholder.
+    placeholderData: keepPreviousData,
     queryFn: async () => {
       const params: Record<string, string | number> = { page: filters.page || 1, limit: 25 };
       if (filters.q) params.q = filters.q;

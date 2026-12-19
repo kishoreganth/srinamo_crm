@@ -1,3 +1,4 @@
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useEffect, useRef, useState } from 'react';
 import { Plus, Search, Eye, BookOpen, Download } from 'lucide-react';
 import { downloadExport } from '@/lib/download';
@@ -64,22 +65,19 @@ export default function BookingsPage() {
   };
   const bulkReview = useBulkReview();
 
-  const { data, isLoading, isError, refetch } = useBookings({ page, status, search, from, to });
+  const searched = useDebouncedValue(search);
+  const { data, isLoading, isError, refetch } = useBookings({ page, status, search: searched, from, to });
 
   useEffect(() => {
     setSelected(new Set());
     setResend(false);
-  }, [page, status, search, from, to]);
+  }, [page, status, searched, from, to]);
 
   const total = data?.total ?? (data as { meta?: { total?: number } })?.meta?.total ?? 0;
   const limit = data?.limit ?? (data as { meta?: { limit?: number } })?.meta?.limit ?? 20;
   const totalPages = data ? Math.ceil(total / limit) || 1 : 1;
-  const q = search.trim().toLowerCase();
-  const rows = (data?.data ?? []).filter((b) => {
-    if (!q) return true;
-    const hay = `${b.guest?.firstName ?? ''} ${b.guest?.lastName ?? ''} ${b.bookingCode}`.toLowerCase();
-    return hay.includes(q);
-  });
+  // The server searches every booking (guest name, phone, booking code), not just this page.
+  const rows = data?.data ?? [];
   const selectedRows = rows.filter((b) => selected.has(b.id));
   const notCheckedOut = selectedRows.filter((b) => b.status !== 'CHECKED_OUT').length;
   const allSelected = rows.length > 0 && rows.every((b) => selected.has(b.id));
@@ -145,7 +143,7 @@ export default function BookingsPage() {
     <div className="space-y-4 p-4 sm:p-6">
       <PageHeader
         title="Bookings"
-        description="Stays on the books. Search filters this page."
+        description="Stays on the books. Search finds any booking by guest, phone or code."
         action={
           <div className="flex gap-2">
             {isAdmin && (
@@ -163,7 +161,7 @@ export default function BookingsPage() {
           <div className="relative flex-1 min-w-[200px]">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted" />
             <Input
-              placeholder="Search by guest, booking code..."
+              placeholder="Search by guest, phone, booking code..."
               value={search}
               onChange={(e) => { setSearch(e.target.value); setPage(1); }}
               className="pl-9"

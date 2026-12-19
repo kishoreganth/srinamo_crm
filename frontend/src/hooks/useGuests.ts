@@ -1,14 +1,17 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import type { Guest, PaginatedResponse, CreateGuestRequest } from '@/types';
 
 export function useGuests(page = 1, search?: string) {
   return useQuery({
     queryKey: ['guests', page, search],
+    // A new search or filter keeps the current list on screen until its results arrive, so the page
+    // (and the search box being typed in) is not swapped for a loading placeholder.
+    placeholderData: keepPreviousData,
     queryFn: async (): Promise<PaginatedResponse<Guest>> => {
       const q = search?.trim();
       if (q) {
-        const res = await api.get<Guest[]>('/guests/search', { params: { q } });
+        const res = await api.get<Guest[]>('/guests/search', { params: { q, limit: 100 } });
         const rows = res.data ?? [];
         return { data: rows, total: rows.length, page: 1, limit: 20, totalPages: 1 };
       }

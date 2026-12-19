@@ -221,23 +221,17 @@ async def import_guests(
 async def search_guests(
     query: str = Query(None),
     q: str = Query(None),
+    limit: int = Query(20, ge=1, le=100),
     user=Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    query = query or q
+    from app.services.search import guest_matches
+    query = (query or q or "").strip()
     if not query:
         raise HTTPException(400, "query required")
     result = await db.execute(
-        select(Guest).where(
-            Guest.deletedAt.is_(None),
-            or_(
-                Guest.firstName.ilike(f"%{query}%"),
-                Guest.lastName.ilike(f"%{query}%"),
-                Guest.phone.contains(query),
-                Guest.email.ilike(f"%{query}%"),
-                Guest.idNumber.contains(query),
-            ),
-        ).order_by(Guest.createdAt.desc()).limit(20)
+        select(Guest).where(Guest.deletedAt.is_(None), guest_matches(query))
+        .order_by(Guest.createdAt.desc()).limit(limit)
     )
     return [row_to_dict(g) for g in result.scalars().all()]
 

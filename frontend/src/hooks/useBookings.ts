@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '@/lib/api';
 import type { Booking, PaginatedResponse, CreateBookingRequest } from '@/types';
 
@@ -13,11 +13,15 @@ interface BookingFilters {
 export function useBookings(filters: BookingFilters = {}) {
   return useQuery({
     queryKey: ['bookings', filters],
+    // A new search or filter keeps the current list on screen until its results arrive, so the page
+    // (and the search box being typed in) is not swapped for a loading placeholder.
+    placeholderData: keepPreviousData,
     queryFn: async () => {
       const params: Record<string, string | number> = { page: filters.page || 1, limit: 20 };
       if (filters.status && filters.status !== 'ALL') params.status = filters.status;
       if (filters.from) params.from = filters.from;
       if (filters.to) params.to = filters.to;
+      if (filters.search?.trim()) params.search = filters.search.trim();
       const res = await api.get<{ data: Booking[]; meta?: { total: number; page: number; limit: number; totalPages: number } } & Partial<PaginatedResponse<Booking>>>('/bookings', { params });
       const body = res.data;
       const meta = body.meta;

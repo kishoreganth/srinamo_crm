@@ -1,3 +1,4 @@
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useState } from 'react';
 import { Download, PhoneCall, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
@@ -94,7 +95,8 @@ function CallList({ isAdmin }: { isAdmin: boolean }) {
   const [linked, setLinked] = useState('ALL');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
-  const { data, isLoading, isError, refetch } = useCalls({ page, q, direction, linked, from, to });
+  const searched = useDebouncedValue(q);
+  const { data, isLoading, isError, refetch } = useCalls({ page, q: searched, direction, linked, from, to });
   const exporter = useExport();
 
   if (isLoading) return <Skeleton className="h-96" />;

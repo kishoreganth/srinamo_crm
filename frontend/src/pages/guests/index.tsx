@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { Controller, useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -42,7 +43,8 @@ export default function GuestsPage() {
   const [search, setSearch] = useState('');
   const [showDialog, setShowDialog] = useState(false);
 
-  const { data, isLoading, isError, refetch } = useGuests(page, search);
+  const searched = useDebouncedValue(search);
+  const { data, isLoading, isError, refetch } = useGuests(page, searched);
   const createGuest = useCreateGuest();
   const importGuests = useImportGuests();
   const [importPreview, setImportPreview] = useState<{ created: number; updated: number; skipped: number; file?: File } | null>(null);

@@ -1,3 +1,4 @@
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { useState } from 'react';
 import { Phone, Plus } from 'lucide-react';
 import PageHeader from '@/components/layout/page-header';
@@ -22,7 +23,8 @@ export default function EnquiriesPage() {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [due, setDue] = useState(false);
-  const { data, isLoading, isError, refetch } = useEnquiries({ page, q, status, source, from, to, due });
+  const searched = useDebouncedValue(q);
+  const { data, isLoading, isError, refetch } = useEnquiries({ page, q: searched, status, source, from, to, due });
 
   if (isLoading) {
     return (

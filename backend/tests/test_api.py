@@ -833,3 +833,43 @@ async def test_leads_filters_sort_pagination_and_bulk(client):
     assert lost_row.json()["stage"] == "LOST"
     assert lost_row.json()["lostReason"] == "Chose another resort"
     assert won["id"]
+
+
+async def test_search_finds_full_names_spaced_phones_and_every_booking(client):
+    """Search boxes: a guest's full name and a phone typed with spaces match, and the bookings list
+    searches every booking on the server (not just the page on screen)."""
+    headers = await _login(client)
+    marker = f"Zq{uuid.uuid4().hex[:6]}"
+    digits = f"{uuid.uuid4().int % 10**8:08d}"
+    guest = await client.post("/api/guests", headers=headers, json={
+        "firstName": "Rishi", "lastName": f"{marker} Gadiya", "phone": f"9197{digits}",
+    })
+    assert guest.status_code in (200, 201), guest.text
+    full = f"rishi {marker.lower()} gadiya"
+    found = await client.get("/api/guests/search", headers=headers, params={"q": full})
+    assert [g["id"] for g in found.json()] == [guest.json()["id"]]
+    spaced = f"97{digits[:3]} {digits[3:]}"
+    found = await client.get("/api/guests/search", headers=headers, params={"q": spaced})
+    assert guest.json()["id"] in [g["id"] for g in found.json()]
+    assert (await client.get("/api/guests/search", headers=headers, params={"q": "%_zqxv"})).json() == []
+
+    packages = (await client.get("/api/packages", headers=headers)).json()
+    package = next(row for row in packages if row.get("isActive", True))
+    types = (await client.get("/api/room-types", headers=headers)).json()
+    room = await client.post("/api/rooms", headers=headers, json={"roomTypeId": types[0]["id"], "roomNumber": f"S{uuid.uuid4().hex[:6]}", "floor": 9})
+    booking = await client.post("/api/bookings", headers=headers, json={
+        "guestId": guest.json()["id"], "roomId": room.json()["id"], "packageId": package["id"],
+        "checkIn": "2027-09-14T10:00:00", "checkOut": "2027-09-14T18:00:00", "adults": 2, "source": "WALK_IN",
+    })
+    assert booking.status_code in (200, 201), booking.text
+    code = booking.json()["bookingCode"]
+    for text in (full, spaced, code.lower(), marker):
+        res = await client.get("/api/bookings", headers=headers, params={"search": text, "limit": 20})
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert [b["id"] for b in body["data"]] == [booking.json()["id"]], text
+        assert body["meta"]["total"] == 1
+    none = (await client.get("/api/bookings", headers=headers, params={"search": f"{marker}-nobody"})).json()
+    assert none["data"] == [] and none["meta"]["total"] == 0
+    everything = (await client.get("/api/bookings", headers=headers, params={"limit": 1})).json()
+    assert everything["meta"]["total"] >= 1
